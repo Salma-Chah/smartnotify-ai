@@ -23,7 +23,7 @@ jobs:
       - name: Ruff lint
         run: ruff check app migrations scripts tests
       - name: Pytest suite (incl. migrations & ML deterministic checks)
-        run: python -m pytest -q tests
+        run: python -m pytest -q tests --ignore=tests/test_mlops_pipeline.py
 
   cloud-node:
     runs-on: ubuntu-latest
@@ -62,10 +62,12 @@ jobs:
         with:
           python-version: '3.12'
       - name: Install backend & MLOps dependencies
-        run: python -m pip install -r backend/requirements-dev.txt pandas pandera prometheus-client mlflow-skinny
+        run: python -m pip install -r backend/requirements-dev.txt "pandas>=2.2,<3" pandera prometheus-client mlflow-skinny
       - name: Validate dataset schema with Pandera
         run: python -X utf8 mlops/data_validation.py
       - name: Train/Val/Test + Baseline vs Model + MLflow Registry
         run: python -X utf8 mlops/train_and_register.py --tracking-uri "sqlite:////tmp/ci_mlflow.db"
       - name: Drift simulation & delayed ground-truth evaluation
         run: python -X utf8 mlops/drift_and_monitoring.py --simulate-drift
+      - name: MLOps end-to-end pytest suite
+        run: python -X utf8 -m pytest -q backend/tests/test_mlops_pipeline.py
