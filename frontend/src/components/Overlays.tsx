@@ -1,5 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
-import { animateOverlayReveal } from '../lib/motion';
+import {
+  runOverlayEnter,
+  runOverlayExit,
+  useGSAP,
+} from '../lib/motion';
 import { IconCheck, IconSearch, IconShield } from './Icons';
 
 export interface CommandAction {
@@ -20,27 +24,58 @@ export function CommandPalette({
   actions: CommandAction[];
   onQuickSearch: (query: string) => void;
 }) {
+  const [rendered, setRendered] = useState(open);
+  const [query, setQuery] = useState('');
+  const backdropRef = useRef<HTMLDivElement | null>(null);
   const cardRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
-  const [query, setQuery] = useState('');
+  const previousFocusRef = useRef<HTMLElement | null>(null);
+
+  useEffect(() => {
+    if (open) {
+      previousFocusRef.current =
+        typeof document !== 'undefined' && document.activeElement instanceof HTMLElement
+          ? document.activeElement
+          : null;
+      setQuery('');
+      setRendered(true);
+    }
+  }, [open]);
+
+  const { contextSafe } = useGSAP(
+    () => {
+      if (!rendered) return;
+      if (open) {
+        runOverlayEnter(cardRef.current, backdropRef.current);
+      } else {
+        runOverlayExit(cardRef.current, backdropRef.current, () => {
+          setRendered(false);
+          previousFocusRef.current?.focus();
+          previousFocusRef.current = null;
+        });
+      }
+    },
+    { scope: backdropRef, dependencies: [open, rendered] },
+  );
+
+  const requestClose = contextSafe(() => {
+    onClose();
+  });
 
   useEffect(() => {
     if (!open) return;
-    setQuery('');
-    const cleanup = animateOverlayReveal(cardRef.current);
-    const timer = setTimeout(() => inputRef.current?.focus(), 20);
+    const timer = setTimeout(() => inputRef.current?.focus(), 25);
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape') requestClose();
     };
     window.addEventListener('keydown', onKey);
     return () => {
       clearTimeout(timer);
       window.removeEventListener('keydown', onKey);
-      cleanup();
     };
-  }, [open, onClose]);
+  }, [open, requestClose]);
 
-  if (!open) return null;
+  if (!rendered) return null;
 
   const trimmed = query.trim().toLowerCase();
   const filtered = trimmed
@@ -53,11 +88,12 @@ export function CommandPalette({
 
   return (
     <div
+      ref={backdropRef}
       className="modal-backdrop"
       role="dialog"
       aria-modal="true"
       aria-label="Recherche rapide et commandes"
-      onClick={onClose}
+      onClick={requestClose}
     >
       <div
         ref={cardRef}
@@ -75,7 +111,7 @@ export function CommandPalette({
             onKeyDown={(e) => {
               if (e.key === 'Enter' && query.trim()) {
                 onQuickSearch(query.trim());
-                onClose();
+                requestClose();
               }
             }}
             style={{ flex: 1 }}
@@ -84,16 +120,16 @@ export function CommandPalette({
         {query.trim() && (
           <button
             type="button"
-            className="queue-row"
+            className="hairline-row"
             onClick={() => {
               onQuickSearch(query.trim());
-              onClose();
+              requestClose();
             }}
           >
             <span>
               Rechercher <strong>« {query.trim()} »</strong> dans la boîte de réception
             </span>
-            <span className="text-xs">Entrée</span>
+            <span className="kbd-key">Entrée</span>
           </button>
         )}
         <div style={{ maxHeight: 280, overflowY: 'auto' }}>
@@ -101,14 +137,14 @@ export function CommandPalette({
             <button
               key={item.id}
               type="button"
-              className="queue-row"
+              className="hairline-row"
               onClick={() => {
                 item.run();
-                onClose();
+                requestClose();
               }}
             >
               <span>{item.label}</span>
-              <span className="text-xs">{item.hint}</span>
+              <span className="text-xs mono">{item.hint}</span>
             </button>
           ))}
         </div>
@@ -130,27 +166,39 @@ export function ConfirmSourceModal({
   onConfirm: () => void;
   onCancel: () => void;
 }) {
+  const backdropRef = useRef<HTMLDivElement | null>(null);
   const cardRef = useRef<HTMLDivElement | null>(null);
+  const closingRef = useRef(false);
+
+  const { contextSafe } = useGSAP(
+    () => {
+      runOverlayEnter(cardRef.current, backdropRef.current);
+    },
+    { scope: backdropRef },
+  );
+
+  const exitThen = contextSafe((cb: () => void) => {
+    if (closingRef.current) return;
+    closingRef.current = true;
+    runOverlayExit(cardRef.current, backdropRef.current, cb);
+  });
 
   useEffect(() => {
-    const cleanup = animateOverlayReveal(cardRef.current);
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onCancel();
+      if (e.key === 'Escape') exitThen(onCancel);
     };
     window.addEventListener('keydown', onKey);
-    return () => {
-      window.removeEventListener('keydown', onKey);
-      cleanup();
-    };
-  }, [onCancel]);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [exitThen, onCancel]);
 
   return (
     <div
+      ref={backdropRef}
       className="modal-backdrop"
       role="dialog"
       aria-modal="true"
       aria-label={title}
-      onClick={onCancel}
+      onClick={() => exitThen(onCancel)}
     >
       <div
         ref={cardRef}
@@ -163,10 +211,14 @@ export function ConfirmSourceModal({
         </div>
         <p className="muted" style={{ marginTop: 4 }}>{description}</p>
         <div className="cluster" style={{ justifyContent: 'flex-end', marginTop: 18 }}>
-          <button type="button" className="btn" onClick={onCancel}>
+          <button type="button" className="btn" onClick={() => exitThen(onCancel)}>
             Annuler
           </button>
-          <button type="button" className="btn btn-primary" onClick={onConfirm}>
+          <button
+            type="button"
+            className="btn btn-primary"
+            onClick={() => exitThen(onConfirm)}
+          >
             {confirmLabel}
           </button>
         </div>
@@ -176,19 +228,31 @@ export function ConfirmSourceModal({
 }
 
 export function FloatingToast({ message }: { message: string }) {
+  const [renderedMsg, setRenderedMsg] = useState(message);
   const ref = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
-    if (!message) return;
-    return animateOverlayReveal(ref.current);
+    if (message) setRenderedMsg(message);
   }, [message]);
 
-  if (!message) return null;
+  useGSAP(
+    () => {
+      if (!renderedMsg) return;
+      if (message) {
+        runOverlayEnter(ref.current);
+      } else {
+        runOverlayExit(ref.current, null, () => setRenderedMsg(''));
+      }
+    },
+    { scope: ref, dependencies: [message, renderedMsg] },
+  );
+
+  if (!renderedMsg) return null;
 
   return (
     <div ref={ref} className="toast-floating" role="status" aria-live="polite">
       <IconCheck size={16} />
-      <span>{message}</span>
+      <span>{renderedMsg}</span>
     </div>
   );
 }

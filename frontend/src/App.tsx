@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   api,
   type ChannelDraftSummary,
@@ -16,7 +16,6 @@ import {
   type VipContact,
 } from './api/client';
 import {
-  IconAlert,
   IconCalendar,
   IconCheck,
   IconChevronLeft,
@@ -48,15 +47,23 @@ import {
   sourceKindLabel,
 } from './components/PriorityBadge';
 import {
-  animateKpiCount,
-  animatePanelSwitch,
-  animateViewEntrance,
-  pulseTactilePress,
+  captureFlipState,
+  getReducedMotionPreference,
+  playInboxListFlip,
+  playNavIndicatorFlip,
+  runConfirmationPop,
+  runTactilePress,
+  setReducedMotionPreference,
+  useGSAP,
+  useKpiCount,
+  usePanelCrossfade,
+  useViewEntrance,
+  type FlipState,
 } from './lib/motion';
 
 type Tab = 'home' | 'inbox' | 'drafts' | 'reminders' | 'sources' | 'import' | 'settings';
 type DraftTone = 'professionnel' | 'concis' | 'cordial';
-type ThemeMode = 'light' | 'dark';
+type ThemeMode = 'dark' | 'light';
 
 const TONES: Array<{ id: DraftTone; label: string }> = [
   { id: 'professionnel', label: 'Professionnel' },
@@ -70,32 +77,37 @@ const TAB_LABELS: Record<Tab, string> = {
   drafts: 'Brouillons IA',
   reminders: 'Tâches & Rappels',
   sources: 'Sources & Coffre',
-  import: 'Importer un document',
-  settings: 'Paramètres & Sécurité',
+  import: 'Importer',
+  settings: 'Paramètres',
 };
 
-function KpiCounter({ value, animate }: { value: number; animate: boolean }) {
+function TelemetryValue({ value, animate }: { value: number; animate: boolean }) {
   const ref = useRef<HTMLSpanElement | null>(null);
-  useEffect(() => animateKpiCount(ref.current, value, animate), [value, animate]);
+  useKpiCount(ref, value, animate);
   return (
-    <span ref={ref} className="kpi-value tabular">
+    <span ref={ref} className="telemetry-value">
       {value}
     </span>
   );
 }
 
+const THEME_STORAGE_KEY = 'smartnotify-theme-v2';
+
 export default function App() {
   const [theme, setTheme] = useState<ThemeMode>(() => {
-    if (typeof window === 'undefined') return 'light';
+    if (typeof window === 'undefined') return 'dark';
     try {
-      const saved = window.localStorage.getItem('smartnotify_theme');
+      const saved = window.localStorage.getItem(THEME_STORAGE_KEY);
       if (saved === 'dark' || saved === 'light') return saved;
     } catch {
       // Ignore storage restrictions.
     }
-    return 'light';
+    return 'dark';
   });
 
+  const [reducedMotion, setReducedMotion] = useState<boolean>(() =>
+    getReducedMotionPreference(),
+  );
   const [authenticated, setAuthenticated] = useState(api.hasSession());
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
@@ -116,6 +128,7 @@ export default function App() {
 
   const [summary, setSummary] = useState<DashboardSummary | null>(null);
   const [focusMessages, setFocusMessages] = useState<MessageItem[]>([]);
+  const [dashboardTasks, setDashboardTasks] = useState<UnifiedTaskItem[]>([]);
   const [kpiAnimatedOnce, setKpiAnimatedOnce] = useState(false);
   const [sources, setSources] = useState<ConnectorStatus[]>([]);
 
@@ -130,6 +143,11 @@ export default function App() {
   const [inboxOffset, setInboxOffset] = useState(0);
   const [searchQuery, setSearchQuery] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
+
+  // Inline editable AI draft inside the Inbox 3rd pane
+  const [inlineDraft, setInlineDraft] = useState<DraftDetail | null>(null);
+  const [inlineDraftText, setInlineDraftText] = useState('');
+  const [inlineCopied, setInlineCopied] = useState(false);
 
   const [drafts, setDrafts] = useState<ChannelDraftSummary[]>([]);
   const [selectedDraft, setSelectedDraft] = useState<DraftDetail | null>(null);
@@ -165,11 +183,82 @@ export default function App() {
   const [purgePassword, setPurgePassword] = useState('');
   const [purgePhrase, setPurgePhrase] = useState('');
 
+  const appShellRef = useRef<HTMLDivElement | null>(null);
+  const loginShellRef = useRef<HTMLElement | null>(null);
   const viewRef = useRef<HTMLDivElement | null>(null);
+  const inboxQueueRef = useRef<HTMLDivElement | null>(null);
   const detailPaneRef = useRef<HTMLElement | null>(null);
+  const draftCanvasRef = useRef<HTMLElement | null>(null);
   const taskViewRef = useRef<HTMLDivElement | null>(null);
   const copyBtnRef = useRef<HTMLButtonElement | null>(null);
+  const inlineCopyBtnRef = useRef<HTMLButtonElement | null>(null);
+  const navFlipStateRef = useRef<FlipState | null>(null);
+  const segFlipStateRef = useRef<FlipState | null>(null);
+  const inboxFlipStateRef = useRef<FlipState | null>(null);
   const selectedMsgIdRef = useRef<string | null>(null);
+
+  const { contextSafe } = useGSAP({ scope: appShellRef });
+
+  const switchTab = useCallback(
+    (next: Tab) => {
+      if (next === tab) return;
+      if (appShellRef.current) {
+        const bars = appShellRef.current.querySelectorAll(
+          '.nav-active-bar, .bottom-nav-bar',
+        );
+        if (bars.length) {
+          navFlipStateRef.current = captureFlipState(bars);
+        }
+      }
+      setTab(next);
+    },
+    [tab],
+  );
+
+  const captureInboxFlip = useCallback(() => {
+    if (!inboxQueueRef.current) return;
+    const rows = inboxQueueRef.current.querySelectorAll('.msg-row');
+    if (rows.length) {
+      inboxFlipStateRef.current = captureFlipState(rows);
+    }
+  }, []);
+
+  const triggerTactile = contextSafe((el: HTMLElement | null) => {
+    runTactilePress(el);
+  });
+
+  const triggerConfirmFeedback = contextSafe((el: HTMLElement | null) => {
+    runConfirmationPop(el);
+  });
+
+  const switchTone = useCallback(
+    (nextTone: DraftTone, triggerEl?: HTMLElement | null) => {
+      if (nextTone === draftTone) return;
+      if (appShellRef.current) {
+        const pill = appShellRef.current.querySelector('[data-flip-id="tone-active-pill"]');
+        if (pill) segFlipStateRef.current = captureFlipState(pill);
+      }
+      triggerTactile(triggerEl ?? null);
+      setDraftTone(nextTone);
+    },
+    [draftTone, triggerTactile],
+  );
+
+  const switchTaskView = useCallback(
+    (nextMode: 'list' | 'calendar') => {
+      if (nextMode === taskViewMode) return;
+      if (appShellRef.current) {
+        const pill = appShellRef.current.querySelector('[data-flip-id="taskview-active-pill"]');
+        if (pill) segFlipStateRef.current = captureFlipState(pill);
+      }
+      setTaskViewMode(nextMode);
+    },
+    [taskViewMode],
+  );
+
+  useEffect(() => {
+    setReducedMotionPreference(reducedMotion);
+  }, [reducedMotion]);
 
   useEffect(() => {
     selectedMsgIdRef.current = selectedMsg?.id ?? null;
@@ -180,7 +269,7 @@ export default function App() {
       document.documentElement.setAttribute('data-theme', theme);
     }
     try {
-      window.localStorage.setItem('smartnotify_theme', theme);
+      window.localStorage.setItem(THEME_STORAGE_KEY, theme);
     } catch {
       // Ignore storage errors.
     }
@@ -211,36 +300,95 @@ export default function App() {
 
   useEffect(() => {
     if (!toastMsg) return;
-    const t = setTimeout(() => setToastMsg(''), 3200);
+    const t = setTimeout(() => setToastMsg(''), 3000);
     return () => clearTimeout(t);
   }, [toastMsg]);
 
-  // GSAP calm entrance on tab switch.
-  useEffect(() => {
-    if (!authenticated) return;
-    return animateViewEntrance(viewRef.current);
-  }, [authenticated, tab]);
+  // GSAP calm choreographed entrance on login screen & tab switches (never replayed on silent auto-refresh).
+  useViewEntrance(loginShellRef, [authenticated], !authenticated);
+  useViewEntrance(viewRef, [authenticated, tab], authenticated);
 
-  // GSAP subtle crossfade on Inbox detail change.
-  useEffect(() => {
-    if (!selectedMsg) return;
-    return animatePanelSwitch(detailPaneRef.current);
-  }, [selectedMsg?.id]);
+  // GSAP subtle crossfade on detail switch, draft tone switch, and Liste <-> Calendrier toggle.
+  usePanelCrossfade(detailPaneRef, [selectedMsg?.id], Boolean(selectedMsg));
+  usePanelCrossfade(
+    draftCanvasRef,
+    [draftTone, selectedDraft?.id],
+    tab === 'drafts' && Boolean(selectedDraft),
+  );
+  usePanelCrossfade(taskViewRef, [taskViewMode, tab], tab === 'reminders');
 
-  // GSAP subtle crossfade on Tasks Liste <-> Calendrier toggle.
+  // GSAP Flip glide for active nav left bar / mobile top bar.
+  useLayoutEffect(() => {
+    const state = navFlipStateRef.current;
+    if (!state) return;
+    navFlipStateRef.current = null;
+    playNavIndicatorFlip(state);
+  }, [tab]);
+
+  // GSAP Flip glide for Tone selector & Tasks Liste <-> Calendrier segmented tabs.
+  useLayoutEffect(() => {
+    const state = segFlipStateRef.current;
+    if (!state) return;
+    segFlipStateRef.current = null;
+    playNavIndicatorFlip(state);
+  }, [draftTone, taskViewMode]);
+
+  // Keyboard triage shortcuts (J = next message, K = previous message) in Boîte de réception.
   useEffect(() => {
-    if (tab !== 'reminders') return;
-    return animatePanelSwitch(taskViewRef.current);
-  }, [taskViewMode, tab]);
+    if (!authenticated || tab !== 'inbox' || cmdOpen) return;
+    const onTriageKey = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      const key = e.key.toLowerCase();
+      if (key !== 'j' && key !== 'k') return;
+      const items = messages?.items ?? [];
+      if (!items.length) return;
+      e.preventDefault();
+      const idx = items.findIndex((m) => m.id === selectedMsgIdRef.current);
+      const nextIdx =
+        key === 'j'
+          ? idx < 0
+            ? 0
+            : Math.min(items.length - 1, idx + 1)
+          : idx <= 0
+            ? 0
+            : idx - 1;
+      const nextItem = items[nextIdx];
+      if (nextItem && nextItem.id !== selectedMsgIdRef.current) {
+        void openMessage(nextItem.id);
+      }
+    };
+    window.addEventListener('keydown', onTriageKey);
+    return () => window.removeEventListener('keydown', onTriageKey);
+  }, [authenticated, tab, cmdOpen, messages]);
+
+  // GSAP Flip reposition for Inbox rows after user filter / search / Traité action (never on auto-refresh).
+  const inboxItemSignature = messages?.items.map((m) => `${m.id}:${m.is_handled}`).join('|') ?? '';
+  useLayoutEffect(() => {
+    const state = inboxFlipStateRef.current;
+    if (!state) return;
+    inboxFlipStateRef.current = null;
+    playInboxListFlip(state);
+  }, [inboxItemSignature]);
 
   // Debounce inbox search (300ms) while preserving all other filters.
   useEffect(() => {
     const timer = setTimeout(() => {
+      if (tab === 'inbox') captureInboxFlip();
       setDebouncedSearch(searchQuery.trim());
       setInboxOffset(0);
     }, 300);
     return () => clearTimeout(timer);
-  }, [searchQuery]);
+  }, [searchQuery, tab, captureInboxFlip]);
 
   const runSafe = useCallback(async (action: () => Promise<void>, silent = false) => {
     if (!silent) setErrorMsg('');
@@ -279,21 +427,22 @@ export default function App() {
       if (!silent) setLoadingTab(true);
       await runSafe(async () => {
         if (target === 'home') {
-          const [s, src, recent] = await Promise.all([
+          const [s, src, recent, tasksPage] = await Promise.all([
             api.request<DashboardSummary>('/dashboard/summary'),
             api.request<ConnectorStatus[]>('/sources/status'),
-            api.request<Page<MessageItem>>('/messages?limit=6&handled=false'),
+            api.request<Page<MessageItem>>('/messages?limit=8&handled=false'),
+            api.request<Page<UnifiedTaskItem>>('/tasks/unified?limit=6&state=open'),
           ]);
           setSummary(s);
           setSources(src);
-          // Rank P1 first, then review, then P2 for the 5-minute focus zone.
+          setDashboardTasks(tasksPage.items);
           const rank: Record<Priority, number> = { P1: 0, review: 1, P2: 2, P3: 3 };
           const ordered = [...recent.items].sort(
             (a, b) => rank[a.priority] - rank[b.priority],
           );
-          setFocusMessages(ordered.slice(0, 4));
+          setFocusMessages(ordered.slice(0, 6));
           if (!kpiAnimatedOnce) setKpiAnimatedOnce(true);
-          setLastRefreshedAt(new Date().toLocaleTimeString('fr-FR'));
+          setLastRefreshedAt(new Date().toLocaleTimeString('fr-FR', { timeStyle: 'short' }));
         } else if (target === 'inbox') {
           const path = buildInboxPath();
           const [page, src] = await Promise.all([
@@ -312,7 +461,7 @@ export default function App() {
               // Keep existing detail on transient error.
             }
           }
-          setLastRefreshedAt(new Date().toLocaleTimeString('fr-FR'));
+          setLastRefreshedAt(new Date().toLocaleTimeString('fr-FR', { timeStyle: 'short' }));
         } else if (target === 'drafts') {
           const list = await api.request<ChannelDraftSummary[]>('/drafts/all?limit=20');
           setDrafts(list);
@@ -413,8 +562,11 @@ export default function App() {
     setAuthenticated(false);
     setSummary(null);
     setFocusMessages([]);
+    setDashboardTasks([]);
     setMessages(null);
     setSelectedMsg(null);
+    setInlineDraft(null);
+    setInlineDraftText('');
     setDrafts([]);
     setSelectedDraft(null);
     setDraftOriginMsg(null);
@@ -427,11 +579,14 @@ export default function App() {
       const detail = await api.request<MessageDetail>(`/messages/${id}`);
       setSelectedMsg(detail);
       setMobileDetailOpen(true);
+      setInlineDraft(null);
+      setInlineDraftText('');
+      setInlineCopied(false);
     });
   }
 
   async function openOriginMessage(messageId: string) {
-    setTab('inbox');
+    switchTab('inbox');
     await openMessage(messageId);
   }
 
@@ -439,6 +594,7 @@ export default function App() {
     id: string,
     patch: { is_read?: boolean; is_handled?: boolean },
   ) {
+    captureInboxFlip();
     await runSafe(async () => {
       const updated = await api.request<MessageItem>(`/messages/${id}/state`, {
         method: 'PATCH',
@@ -493,25 +649,55 @@ export default function App() {
     });
   }
 
-  async function generateDraftForMessage(messageId: string) {
+  async function generateDraftForMessage(messageId: string, inline = false) {
     setDraftBusy(true);
     await runSafe(async () => {
       const created = await api.request<DraftDetail>(`/messages/${messageId}/drafts`, {
         method: 'POST',
         body: { tone: draftTone, language: 'auto' },
       });
-      setSelectedDraft(created);
-      setDraftText(created.body);
-      setDraftDirty(false);
-      setTab('drafts');
-      try {
-        setDraftOriginMsg(await api.request<MessageDetail>(`/messages/${messageId}`));
-      } catch {
-        setDraftOriginMsg(null);
+      if (inline) {
+        setInlineDraft(created);
+        setInlineDraftText(created.body);
+        setInlineCopied(false);
+        showToast('Brouillon IA prêt dans le volet · aucun envoi automatique');
+      } else {
+        setSelectedDraft(created);
+        setDraftText(created.body);
+        setDraftDirty(false);
+        switchTab('drafts');
+        try {
+          setDraftOriginMsg(await api.request<MessageDetail>(`/messages/${messageId}`));
+        } catch {
+          setDraftOriginMsg(null);
+        }
+        showToast('Brouillon IA préparé · aucun envoi automatique');
       }
-      showToast('Brouillon IA préparé · aucun envoi automatique');
     });
     setDraftBusy(false);
+  }
+
+  async function saveInlineDraft() {
+    if (!inlineDraft) return;
+    await runSafe(async () => {
+      const updated = await api.request<DraftDetail>(`/drafts/${inlineDraft.id}`, {
+        method: 'PATCH',
+        body: { body: inlineDraftText, version: inlineDraft.version, state: 'saved' },
+      });
+      setInlineDraft(updated);
+      showToast(`Brouillon enregistré (v${updated.version})`);
+    });
+  }
+
+  async function copyInlineDraft() {
+    if (!inlineDraftText) return;
+    triggerTactile(inlineCopyBtnRef.current);
+    if (navigator.clipboard) {
+      await navigator.clipboard.writeText(inlineDraftText);
+    }
+    setInlineCopied(true);
+    showToast('Brouillon copié dans le presse-papiers');
+    setTimeout(() => setInlineCopied(false), 2000);
   }
 
   async function saveDraft() {
@@ -551,7 +737,7 @@ export default function App() {
 
   async function copyDraft() {
     if (!draftText) return;
-    pulseTactilePress(copyBtnRef.current);
+    triggerTactile(copyBtnRef.current);
     if (navigator.clipboard) {
       await navigator.clipboard.writeText(draftText);
     }
@@ -610,12 +796,16 @@ export default function App() {
     });
   }
 
-  async function confirmOrRescheduleTask(item: UnifiedTaskItem) {
+  async function confirmOrRescheduleTask(
+    item: UnifiedTaskItem,
+    triggerEl?: HTMLElement | null,
+  ) {
     const value = taskDates[item.id];
     if (!value) {
       setErrorMsg('Choisis une date et une heure locales avant de confirmer.');
       return;
     }
+    triggerConfirmFeedback(triggerEl ?? null);
     await runSafe(async () => {
       await api.request(`/tasks/${item.id}/due`, {
         method: 'PATCH',
@@ -682,223 +872,317 @@ export default function App() {
     setFilterRead(opts.read ?? '');
     setFilterHasDue(opts.hasDue ?? false);
     setInboxOffset(0);
-    setTab('inbox');
+    switchTab('inbox');
   }
 
   const commandActions: CommandAction[] = useMemo(
     () => [
-      { id: 'go-home', label: 'Tableau de bord', hint: 'Priorités 5 min', run: () => setTab('home') },
-      { id: 'go-p1', label: 'Voir les messages P1 Urgents', hint: 'Boîte de réception', run: () => jumpToInboxFilter({ priority: 'P1' }) },
-      { id: 'go-review', label: 'Ouvrir les cas « À vérifier »', hint: 'Incertitude IA', run: () => jumpToInboxFilter({ priority: 'review' }) },
-      { id: 'go-unread', label: 'Voir les messages non lus', hint: 'Boîte de réception', run: () => jumpToInboxFilter({ read: 'unread' }) },
-      { id: 'go-drafts', label: 'Brouillons IA', hint: 'Modifiables · non envoyés', run: () => setTab('drafts') },
-      { id: 'go-tasks', label: 'Tâches & Rappels', hint: 'Liste & Calendrier', run: () => setTab('reminders') },
-      { id: 'go-import', label: 'Importer un PDF, vocal ou texte', hint: 'Partage volontaire', run: () => setTab('import') },
-      { id: 'go-sources', label: 'Sources & Coffre-fort', hint: 'Pause / Révocation', run: () => setTab('sources') },
-      { id: 'go-settings', label: 'Paramètres, VIP & MFA', hint: 'Sécurité', run: () => setTab('settings') },
+      { id: 'go-home', label: 'Tableau de bord', hint: 'Vue synthétique', run: () => switchTab('home') },
+      { id: 'go-p1', label: 'Filtrer P1 Urgents', hint: 'Boîte', run: () => jumpToInboxFilter({ priority: 'P1' }) },
+      { id: 'go-review', label: 'Ouvrir « À vérifier »', hint: 'Incertitude IA', run: () => jumpToInboxFilter({ priority: 'review' }) },
+      { id: 'go-unread', label: 'Filtrer Non lus', hint: 'Boîte', run: () => jumpToInboxFilter({ read: 'unread' }) },
+      { id: 'go-drafts', label: 'Brouillons IA', hint: 'Manuel · non envoyé', run: () => switchTab('drafts') },
+      { id: 'go-tasks', label: 'Tâches & Rappels', hint: 'Liste / Calendrier', run: () => switchTab('reminders') },
+      { id: 'go-import', label: 'Importer PDF, vocal ou texte', hint: 'Partage volontaire', run: () => switchTab('import') },
+      { id: 'go-sources', label: 'Sources & Coffre', hint: 'Pause / Révocation', run: () => switchTab('sources') },
+      { id: 'go-settings', label: 'Paramètres, VIP & MFA', hint: 'Sécurité', run: () => switchTab('settings') },
     ],
-    [],
+    [switchTab],
   );
 
   // =========================================================================
-  // Login Vault View
+  // Login Vault View (Split Asymmetric Obsidian Command Center — 100dvh)
   // =========================================================================
   if (!authenticated) {
     return (
-      <main className="login-shell">
-        <section className="login-card">
-          <div className="row" style={{ marginBottom: 18 }}>
-            <div className="cluster">
-              <div className="brand-logo">
-                <IconShield size={18} />
-              </div>
-              <div>
-                <h1 className="brand-title">SmartNotify AI</h1>
-                <span className="brand-sub">Coffre-fort intelligent · sans envoi autonome</span>
-              </div>
+      <main ref={loginShellRef} className="login-shell">
+        <div className="login-theme-corner">
+          <button
+            type="button"
+            className="btn btn-icon"
+            aria-label={theme === 'dark' ? 'Activer le mode clair' : 'Activer le mode sombre'}
+            title={theme === 'dark' ? 'Mode clair' : 'Mode sombre'}
+            onClick={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
+          >
+            {theme === 'dark' ? <IconSun size={16} /> : <IconMoon size={16} />}
+          </button>
+        </div>
+
+        {/* Left Showcase Panel (~55% desktop) */}
+        <section className="login-showcase" aria-label="Présentation SmartNotify AI">
+          <div className="cluster" data-animate="enter">
+            <div className="brand-logo">
+              <IconShield size={16} />
             </div>
-            <button
-              type="button"
-              className="btn btn-icon"
-              aria-label={theme === 'light' ? 'Activer le mode sombre' : 'Activer le mode clair'}
-              onClick={() => setTheme((t) => (t === 'light' ? 'dark' : 'light'))}
-            >
-              {theme === 'light' ? <IconMoon size={17} /> : <IconSun size={17} />}
-            </button>
+            <div>
+              <h1 className="brand-title">SmartNotify AI</h1>
+              <span className="brand-sub">v1.0 · command center</span>
+            </div>
           </div>
 
-          <p className="muted" style={{ marginTop: 0, marginBottom: 18 }}>
-            Votre centre de commande calme et chiffré. Session conservée uniquement en mémoire.
-          </p>
+          <div className="login-showcase-body">
+            <span className="eyebrow" data-animate="enter">
+              <span className="status-dot status-dot-live" />
+              <span>Copilote multi-canal · contrôle humain absolu</span>
+            </span>
 
-          {errorMsg && (
-            <div className="error-banner" role="alert">
-              <span>{errorMsg}</span>
+            <h2 className="login-headline" data-animate="enter">
+              Un seul centre de commande. Zéro bruit.
+            </h2>
+
+            <p className="login-lead" data-animate="enter">
+              Centralisez Gmail, Telegram, WhatsApp, LinkedIn et vos captures iPhone dans une file prioritaire chiffrée — sans aucun envoi autonome.
+            </p>
+
+            <div className="login-pillars" data-animate="enter">
+              <div className="login-pillar-row">
+                <span className="login-pillar-left">
+                  <span className="status-dot status-dot-p1" />
+                  <span>Triage IA P1 / P2 / P3 &amp; À vérifier</span>
+                </span>
+                <span className="text-xs mono">FR · EN · AR</span>
+              </div>
+              <div className="login-pillar-row">
+                <span className="login-pillar-left">
+                  <span className="status-dot status-dot-live" />
+                  <span>Brouillons éditables · Zéro envoi auto</span>
+                </span>
+                <span className="text-xs mono">Copie manuelle</span>
+              </div>
+              <div className="login-pillar-row">
+                <span className="login-pillar-left">
+                  <span className="status-dot status-dot-review" />
+                  <span>Coffre chiffré AES-128 · TOTP MFA</span>
+                </span>
+                <span className="text-xs mono">SQLite local</span>
+              </div>
             </div>
-          )}
 
-          <form onSubmit={handleLogin}>
-            <label htmlFor="login-user" className="text-xs" style={{ display: 'block', marginBottom: 6 }}>
-              Nom d’utilisateur
-            </label>
-            <input
-              id="login-user"
-              name="username"
-              autoComplete="username"
-              placeholder="ex. salma"
-              value={username}
-              onChange={(e) => setUsername(e.target.value)}
-              required
-            />
+            {/* Miniature P1 Triage Preview Card */}
+            <article className="login-preview" data-animate="enter" aria-label="Aperçu triage P1">
+              <div className="row">
+                <div className="meta-line">
+                  <PriorityBadge priority="P1" />
+                  <span>Telegram</span>
+                  <span className="meta-sep">·</span>
+                  <span>Échéance détectée</span>
+                  <span className="meta-sep">·</span>
+                  <span className="mono">16:00</span>
+                </div>
+                <span className="status-tag status-tag-accent">Brouillon prêt</span>
+              </div>
+              <div className="login-preview-title">
+                Validation finale livrable client avant 16h
+              </div>
+              <p className="login-preview-text">
+                Merci de confirmer la version signée du dossier avant la réunion de clôture.
+              </p>
+              <div className="meta-line mono">
+                <span>Action requise : relecture &amp; copie manuelle</span>
+              </div>
+            </article>
+          </div>
 
-            <label htmlFor="login-pass" className="text-xs" style={{ display: 'block', margin: '12px 0 6px' }}>
-              Mot de passe
-            </label>
-            <input
-              id="login-pass"
-              name="password"
-              type="password"
-              autoComplete="current-password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              required
-            />
+          <div className="meta-line mono" data-animate="enter">
+            <IconShield size={13} />
+            <span>Chiffrement Fernet au repos · Sessions révocables · Aucun cache privé hors ligne</span>
+          </div>
+        </section>
 
-            <label htmlFor="login-totp" className="text-xs" style={{ display: 'block', margin: '12px 0 6px' }}>
-              Code MFA TOTP ou secours (si activé)
-            </label>
-            <input
-              id="login-totp"
-              name="totp_code"
-              inputMode="numeric"
-              placeholder="Optionnel · 6 chiffres"
-              value={totpCode}
-              onChange={(e) => setTotpCode(e.target.value)}
-            />
+        {/* Right Auth Panel (~45% desktop, full-width mobile) */}
+        <section className="login-auth-pane" aria-label="Connexion sécurisée">
+          <div className="login-auth-col">
+            <div className="login-mobile-brand" data-animate="enter">
+              <div className="brand-logo">
+                <IconShield size={16} />
+              </div>
+              <div>
+                <div className="brand-title">SmartNotify AI</div>
+                <span className="brand-sub">Un seul centre de commande · E2E</span>
+              </div>
+            </div>
 
-            <button className="btn btn-primary" style={{ marginTop: 18, width: '100%' }}>
-              Ouvrir ma session sécurisée
-            </button>
-          </form>
+            <div className="login-auth-header" data-animate="enter">
+              <h2>Accéder au coffre</h2>
+              <p className="muted" style={{ margin: 0 }}>
+                Authentification locale chiffrée · session en mémoire uniquement.
+              </p>
+            </div>
+
+            {errorMsg && (
+              <div className="error-banner" role="alert">
+                <span>{errorMsg}</span>
+              </div>
+            )}
+
+            <form onSubmit={handleLogin}>
+              <div className="login-field" data-animate="enter">
+                <label htmlFor="login-user">Identifiant</label>
+                <input
+                  id="login-user"
+                  name="username"
+                  autoComplete="username"
+                  placeholder="Nom de compte local"
+                  value={username}
+                  onChange={(e) => setUsername(e.target.value)}
+                  required
+                />
+              </div>
+
+              <div className="login-field" data-animate="enter">
+                <label htmlFor="login-pass">Mot de passe</label>
+                <input
+                  id="login-pass"
+                  name="password"
+                  type="password"
+                  autoComplete="current-password"
+                  placeholder="••••••••••••"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  required
+                />
+              </div>
+
+              <div className="login-field" data-animate="enter">
+                <label htmlFor="login-totp">Code MFA TOTP ou secours (si activé)</label>
+                <input
+                  id="login-totp"
+                  name="totp_code"
+                  inputMode="numeric"
+                  placeholder="Optionnel · 6 chiffres"
+                  value={totpCode}
+                  onChange={(e) => setTotpCode(e.target.value)}
+                />
+              </div>
+
+              <button className="btn btn-primary login-submit" data-animate="enter">
+                Ouvrir la session
+              </button>
+            </form>
+          </div>
         </section>
       </main>
     );
   }
 
   const heroFocus = focusMessages[0] ?? null;
-  const nextQueue = focusMessages.slice(1, 4);
+  const remainingFocus = focusMessages.slice(1, 6);
   const activeDraftMeta = selectedDraft
     ? drafts.find((d) => d.id === selectedDraft.id) ?? null
     : null;
 
-  const renderTaskRow = (item: UnifiedTaskItem) => (
-    <article key={item.id} className="card" style={{ marginBottom: 10 }}>
-      <div className="row" style={{ alignItems: 'flex-start' }}>
-        <div className="cluster" style={{ alignItems: 'flex-start' }}>
-          {item.task_state === 'open' && (
-            <button
-              type="button"
-              className="btn btn-icon"
-              aria-label={`Terminer ${item.title}`}
-              title="Marquer comme terminée"
-              onClick={() => void completeUnifiedTask(item)}
-            >
-              <IconCheck size={17} />
-            </button>
-          )}
-          <div>
-            <strong style={{ display: 'block', fontSize: '0.96rem' }}>{item.title}</strong>
-            <div className="cluster" style={{ marginTop: 6 }}>
-              <span className="badge badge-neutral">
-                {sourceKindLabel(item.source_kind)} · {item.source_label}
-              </span>
-              <span
-                className={`badge ${
-                  item.task_state === 'done'
-                    ? 'badge-handled'
-                    : item.reminder_state === 'review'
-                      ? 'badge-review'
-                      : item.reminder_state === 'cancelled'
-                        ? 'badge-neutral'
-                        : 'badge-P2'
-                }`}
-              >
-                {item.task_state === 'done'
-                  ? 'Terminée'
-                  : item.reminder_state === 'review'
-                    ? 'Date à confirmer'
-                    : item.reminder_state === 'cancelled'
-                      ? 'Rappel annulé'
-                      : 'Planifiée'}
-              </span>
-              <span className="text-xs tabular">
-                Échéance : <strong>{formatDateTime(item.due_at)}</strong>
-                {item.fire_at ? ` · Rappel ${formatDateTime(item.fire_at)}` : ''}
-              </span>
-            </div>
-            {item.note && (
-              <p className="muted" style={{ margin: '8px 0 0' }}>
-                {item.note}
-              </p>
-            )}
-          </div>
-        </div>
-      </div>
+  const renderTaskRow = (item: UnifiedTaskItem) => {
+    const tagClass =
+      item.task_state === 'done'
+        ? 'status-tag-accent'
+        : item.reminder_state === 'review'
+          ? 'status-tag-review'
+          : item.reminder_state === 'cancelled'
+            ? ''
+            : 'status-tag-P2';
+    const tagLabel =
+      item.task_state === 'done'
+        ? 'Terminée'
+        : item.reminder_state === 'review'
+          ? 'Date à confirmer'
+          : item.reminder_state === 'cancelled'
+            ? 'Rappel annulé'
+            : 'Planifiée';
 
-      <div className="cluster" style={{ marginTop: 12 }}>
-        {item.message_id && (
-          <button
-            type="button"
-            className="btn btn-sm"
-            onClick={() => void openOriginMessage(item.message_id!)}
-          >
-            Voir le message d’origine
-          </button>
-        )}
-        {item.task_state === 'open' && (
-          <>
-            <input
-              type="datetime-local"
-              aria-label={`Date pour ${item.title}`}
-              value={taskDates[item.id] || ''}
-              onChange={(e) =>
-                setTaskDates((prev) => ({ ...prev, [item.id]: e.target.value }))
-              }
-              style={{ width: 'auto', minWidth: 210, minHeight: 38 }}
-            />
-            <button
-              type="button"
-              className="btn btn-primary btn-sm"
-              onClick={() => void confirmOrRescheduleTask(item)}
-            >
-              {item.due_at ? 'Reporter' : 'Confirmer'}
-            </button>
-            {(item.reminder_state === 'scheduled' || item.reminder_state === 'due') && (
+    return (
+      <article key={item.id} className="panel" style={{ marginBottom: 10 }}>
+        <div className="row" style={{ alignItems: 'flex-start' }}>
+          <div className="cluster" style={{ alignItems: 'flex-start' }}>
+            {item.task_state === 'open' && (
               <button
                 type="button"
-                className="btn btn-sm"
-                onClick={() => void cancelUnifiedReminder(item)}
+                className="btn btn-icon"
+                aria-label={`Terminer ${item.title}`}
+                title="Marquer comme terminée"
+                onClick={() => void completeUnifiedTask(item)}
               >
-                Annuler rappel
+                <IconCheck size={15} />
               </button>
             )}
-          </>
-        )}
-      </div>
-    </article>
-  );
+            <div>
+              <strong style={{ display: 'block', fontSize: '0.92rem' }}>{item.title}</strong>
+              <div className="meta-line" style={{ marginTop: 5 }}>
+                <span className={`status-tag ${tagClass}`}>{tagLabel}</span>
+                <span>{sourceKindLabel(item.source_kind)}</span>
+                <span className="meta-sep">·</span>
+                <span>{item.source_label}</span>
+                <span className="meta-sep">·</span>
+                <span className="mono">{formatDateTime(item.due_at)}</span>
+              </div>
+              {item.note && (
+                <p className="muted" style={{ margin: '6px 0 0' }}>
+                  {item.note}
+                </p>
+              )}
+            </div>
+          </div>
+        </div>
+
+        <div className="cluster" style={{ marginTop: 10 }}>
+          {item.message_id && (
+            <button
+              type="button"
+              className="btn btn-sm btn-ghost"
+              onClick={() => void openOriginMessage(item.message_id!)}
+            >
+              Voir le message
+            </button>
+          )}
+          {item.task_state === 'open' && (
+            <>
+              <input
+                type="datetime-local"
+                aria-label={`Date pour ${item.title}`}
+                value={taskDates[item.id] || ''}
+                onChange={(e) =>
+                  setTaskDates((prev) => ({ ...prev, [item.id]: e.target.value }))
+                }
+                style={{ width: 'auto', minWidth: 205, minHeight: 32 }}
+              />
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                onClick={(e) =>
+                  void confirmOrRescheduleTask(
+                    item,
+                    e.currentTarget.closest('.panel') as HTMLElement | null,
+                  )
+                }
+              >
+                {item.due_at ? 'Reporter' : 'Confirmer'}
+              </button>
+              {(item.reminder_state === 'scheduled' || item.reminder_state === 'due') && (
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={() => void cancelUnifiedReminder(item)}
+                >
+                  Annuler rappel
+                </button>
+              )}
+            </>
+          )}
+        </div>
+      </article>
+    );
+  };
 
   return (
-    <div className="app-shell">
-      {/* Slim Desktop Icon + Label Rail */}
+    <div ref={appShellRef} className="app-shell">
+      {/* Inverted-L Slim Left Rail (220px) */}
       <aside className="rail" aria-label="Navigation principale">
         <div className="brand-mark">
           <div className="brand-logo">
-            <IconShield size={18} />
+            <IconShield size={16} />
           </div>
           <div>
             <h1 className="brand-title">SmartNotify AI</h1>
-            <span className="brand-sub">Copilote calme & privé</span>
+            <span className="brand-sub">command center</span>
           </div>
         </div>
 
@@ -907,18 +1191,20 @@ export default function App() {
           type="button"
           className="nav-item"
           aria-current={tab === 'home' ? 'page' : undefined}
-          onClick={() => setTab('home')}
+          onClick={() => switchTab('home')}
         >
-          <IconHome size={18} />
+          {tab === 'home' && <span className="nav-active-bar" data-flip-id="rail-active-bar" aria-hidden="true" />}
+          <IconHome size={16} />
           <span>Accueil</span>
         </button>
         <button
           type="button"
           className="nav-item"
           aria-current={tab === 'inbox' ? 'page' : undefined}
-          onClick={() => setTab('inbox')}
+          onClick={() => switchTab('inbox')}
         >
-          <IconInbox size={18} />
+          {tab === 'inbox' && <span className="nav-active-bar" data-flip-id="rail-active-bar" aria-hidden="true" />}
+          <IconInbox size={16} />
           <span>Boîte</span>
           {summary && summary.unread_messages > 0 && (
             <span className="nav-count">{summary.unread_messages}</span>
@@ -928,9 +1214,10 @@ export default function App() {
           type="button"
           className="nav-item"
           aria-current={tab === 'drafts' ? 'page' : undefined}
-          onClick={() => setTab('drafts')}
+          onClick={() => switchTab('drafts')}
         >
-          <IconDraft size={18} />
+          {tab === 'drafts' && <span className="nav-active-bar" data-flip-id="rail-active-bar" aria-hidden="true" />}
+          <IconDraft size={16} />
           <span>Brouillons</span>
           {summary && summary.pending_drafts > 0 && (
             <span className="nav-count">{summary.pending_drafts}</span>
@@ -940,60 +1227,84 @@ export default function App() {
           type="button"
           className="nav-item"
           aria-current={tab === 'reminders' ? 'page' : undefined}
-          onClick={() => setTab('reminders')}
+          onClick={() => switchTab('reminders')}
         >
-          <IconCalendar size={18} />
+          {tab === 'reminders' && <span className="nav-active-bar" data-flip-id="rail-active-bar" aria-hidden="true" />}
+          <IconCalendar size={16} />
           <span>Tâches</span>
           {summary && summary.open_tasks > 0 && (
             <span className="nav-count">{summary.open_tasks}</span>
           )}
         </button>
 
-        <span className="rail-section-label">Coffre & Flux</span>
+        <span className="rail-section-label">Système</span>
         <button
           type="button"
           className="nav-item"
           aria-current={tab === 'sources' ? 'page' : undefined}
-          onClick={() => setTab('sources')}
+          onClick={() => switchTab('sources')}
         >
-          <IconLink size={18} />
+          {tab === 'sources' && <span className="nav-active-bar" data-flip-id="rail-active-bar" aria-hidden="true" />}
+          <IconLink size={16} />
           <span>Sources</span>
         </button>
         <button
           type="button"
           className="nav-item"
           aria-current={tab === 'import' ? 'page' : undefined}
-          onClick={() => setTab('import')}
+          onClick={() => switchTab('import')}
         >
-          <IconUpload size={18} />
+          {tab === 'import' && <span className="nav-active-bar" data-flip-id="rail-active-bar" aria-hidden="true" />}
+          <IconUpload size={16} />
           <span>Importer</span>
         </button>
         <button
           type="button"
           className="nav-item"
           aria-current={tab === 'settings' ? 'page' : undefined}
-          onClick={() => setTab('settings')}
+          onClick={() => switchTab('settings')}
         >
-          <IconSettings size={18} />
+          {tab === 'settings' && <span className="nav-active-bar" data-flip-id="rail-active-bar" aria-hidden="true" />}
+          <IconSettings size={16} />
           <span>Paramètres</span>
         </button>
 
         <div className="rail-footer">
-          <div className="vault-pill">
-            <IconShield size={15} />
-            <span>Chiffré · Aucun envoi auto</span>
+          <span className="rail-vault-meta" title="Chiffrement local · Aucun envoi autonome">
+            <IconShield size={13} />
+            <span>E2E · Manuel</span>
+          </span>
+          <div className="rail-footer-actions">
+            <button
+              type="button"
+              className="btn btn-icon btn-ghost"
+              aria-label={theme === 'dark' ? 'Passer en mode clair' : 'Passer en mode sombre'}
+              title={theme === 'dark' ? 'Mode clair' : 'Mode sombre'}
+              onClick={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
+            >
+              {theme === 'dark' ? <IconSun size={15} /> : <IconMoon size={15} />}
+            </button>
+            <button
+              type="button"
+              className="btn btn-sm btn-ghost"
+              onClick={handleLogout}
+              title="Se déconnecter"
+            >
+              Sortir
+            </button>
           </div>
-          <button type="button" className="btn btn-sm" onClick={handleLogout}>
-            Se déconnecter
-          </button>
         </div>
       </aside>
 
       {/* Main Column */}
       <div className="main-column">
+        {/* Integrated Flush Top Bar (52px, zero pills) */}
         <header className="topbar">
-          <div className="topbar-context">
-            <span className="context-pill">{TAB_LABELS[tab]}</span>
+          <div className="topbar-breadcrumb">
+            <span className="topbar-title">{TAB_LABELS[tab]}</span>
+            {tab === 'inbox' && messages && (
+              <span className="topbar-sub">{messages.total} éléments</span>
+            )}
           </div>
 
           <button
@@ -1002,38 +1313,38 @@ export default function App() {
             onClick={() => setCmdOpen(true)}
             aria-label="Ouvrir la recherche rapide"
           >
-            <IconSearch size={16} />
-            <span>Rechercher ou aller vers…</span>
+            <IconSearch size={14} />
+            <span>Rechercher ou exécuter une action…</span>
             <span className="cmd-kbd">Ctrl K</span>
           </button>
 
           <div className="topbar-actions">
             {(tab === 'home' || tab === 'inbox') && (
-              <span className="sync-pill tabular" title="Actualisation automatique toutes les 15 secondes">
-                <span className="sync-dot" />
-                <span>Auto 15 s{lastRefreshedAt ? ` · ${lastRefreshedAt}` : ''}</span>
+              <span className="sync-inline" title="Actualisation automatique toutes les 15 secondes">
+                <span className="status-dot status-dot-live" />
+                <span>15s{lastRefreshedAt ? ` · ${lastRefreshedAt}` : ''}</span>
               </span>
             )}
             <button
               type="button"
-              className="btn btn-icon"
-              aria-label={theme === 'light' ? 'Mode sombre du soir' : 'Mode clair porcelaine'}
-              title={theme === 'light' ? 'Mode sombre du soir' : 'Mode clair porcelaine'}
-              onClick={() => setTheme((t) => (t === 'light' ? 'dark' : 'light'))}
+              className="btn btn-icon btn-ghost mobile-only"
+              aria-label={theme === 'dark' ? 'Activer le mode clair' : 'Activer le mode sombre'}
+              title={theme === 'dark' ? 'Mode clair' : 'Mode sombre'}
+              onClick={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
             >
-              {theme === 'light' ? <IconMoon size={17} /> : <IconSun size={17} />}
+              {theme === 'dark' ? <IconSun size={16} /> : <IconMoon size={16} />}
             </button>
           </div>
         </header>
 
-        <main className="workspace">
+        <main className={tab === 'inbox' ? 'workspace workspace-inbox' : 'workspace'}>
           {offline && (
-            <div className="error-banner" role="status">
-              <span>Mode hors ligne : seul le shell est disponible, aucune donnée privée en cache.</span>
+            <div className="error-banner" role="status" style={tab === 'inbox' ? { margin: '10px 16px 0' } : undefined}>
+              <span>Mode hors ligne : shell disponible, aucune donnée privée en cache.</span>
             </div>
           )}
           {errorMsg && (
-            <div className="error-banner" role="alert">
+            <div className="error-banner" role="alert" style={tab === 'inbox' ? { margin: '10px 16px 0' } : undefined}>
               <span>{errorMsg}</span>
               <button
                 type="button"
@@ -1048,343 +1359,403 @@ export default function App() {
             </div>
           )}
 
-          <div ref={viewRef} key={tab}>
+          <div ref={viewRef} key={tab} style={tab === 'inbox' ? { display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 } : undefined}>
             {/* ===============================================================
-                SCREEN 1 — TABLEAU DE BORD (ACCUEIL)
+                SCREEN 1 — TABLEAU DE BORD (ACTIONABLE SPLIT COMMAND CENTER)
                =============================================================== */}
             {tab === 'home' && (
               <section aria-label="Tableau de bord">
-                <div className="greeting-block" data-animate="enter">
-                  <h2 className="greeting-title">
-                    Bonjour,
-                    <span className="greeting-editorial">l’essentiel d’abord.</span>
-                  </h2>
-                  <p className="greeting-sub">
-                    Voici ce qui mérite votre attention dans les 5 prochaines minutes — le reste attend au calme.
-                  </p>
-                </div>
-
-                {/* 4 Scannable KPI Bento Cards */}
-                <div className="kpi-grid" data-animate="enter">
+                {/* 4-Cell Hairline Command Telemetry Strip (~70px height) */}
+                <div className="telemetry-strip" data-animate="enter">
                   <button
                     type="button"
-                    className="kpi-card"
+                    className="telemetry-cell"
                     onClick={() => jumpToInboxFilter({ priority: 'P1' })}
                   >
-                    <div className="kpi-top">
-                      <span className="kpi-label">P1 Urgents</span>
-                      <span className="kpi-icon kpi-icon-p1">
-                        <IconAlert size={17} />
+                    <div>
+                      <span className="telemetry-label-row">
+                        <span className="status-dot status-dot-p1" />
+                        <span>P1 Urgents</span>
                       </span>
+                      <span className="telemetry-sub">Décisions prioritaires</span>
                     </div>
-                    <KpiCounter value={summary?.counts.P1 ?? 0} animate={!kpiAnimatedOnce} />
+                    <TelemetryValue value={summary?.counts.P1 ?? 0} animate={!kpiAnimatedOnce} />
                   </button>
 
                   <button
                     type="button"
-                    className="kpi-card"
+                    className="telemetry-cell"
                     onClick={() => jumpToInboxFilter({ priority: 'review' })}
                   >
-                    <div className="kpi-top">
-                      <span className="kpi-label">À vérifier</span>
-                      <span className="kpi-icon kpi-icon-review">
-                        <IconSparkle size={17} />
+                    <div>
+                      <span className="telemetry-label-row">
+                        <span className="status-dot status-dot-review" />
+                        <span>À vérifier</span>
                       </span>
+                      <span className="telemetry-sub">Incertitude IA</span>
                     </div>
-                    <KpiCounter value={summary?.counts.review ?? 0} animate={!kpiAnimatedOnce} />
+                    <TelemetryValue value={summary?.counts.review ?? 0} animate={!kpiAnimatedOnce} />
                   </button>
 
                   <button
                     type="button"
-                    className="kpi-card"
+                    className="telemetry-cell"
                     onClick={() => jumpToInboxFilter({ read: 'unread' })}
                   >
-                    <div className="kpi-top">
-                      <span className="kpi-label">Non lus</span>
-                      <span className="kpi-icon kpi-icon-rose">
-                        <IconInbox size={17} />
+                    <div>
+                      <span className="telemetry-label-row">
+                        <span className="status-dot status-dot-p2" />
+                        <span>Non lus</span>
                       </span>
+                      <span className="telemetry-sub">File active</span>
                     </div>
-                    <KpiCounter value={summary?.unread_messages ?? 0} animate={!kpiAnimatedOnce} />
+                    <TelemetryValue value={summary?.unread_messages ?? 0} animate={!kpiAnimatedOnce} />
                   </button>
 
                   <button
                     type="button"
-                    className="kpi-card"
-                    onClick={() => setTab('reminders')}
+                    className="telemetry-cell"
+                    onClick={() => switchTab('reminders')}
                   >
-                    <div className="kpi-top">
-                      <span className="kpi-label">Tâches ouvertes</span>
-                      <span className="kpi-icon kpi-icon-brand">
-                        <IconCalendar size={17} />
+                    <div>
+                      <span className="telemetry-label-row">
+                        <span className="status-dot status-dot-live" />
+                        <span>Tâches ouvertes</span>
                       </span>
+                      <span className="telemetry-sub">Rappels & échéances</span>
                     </div>
-                    <KpiCounter value={summary?.open_tasks ?? 0} animate={!kpiAnimatedOnce} />
+                    <TelemetryValue value={summary?.open_tasks ?? 0} animate={!kpiAnimatedOnce} />
                   </button>
                 </div>
 
-                {/* 5-Minute Focus Zone — Asymmetric 2-Column Bento */}
-                <div className="focus-bento" data-animate="enter">
-                  <article className="card card-focus" style={{ marginBottom: 0 }}>
-                    <div className="card-header">
-                      <span className="eyebrow">
-                        <IconSparkle size={14} /> Priorité immédiate
-                      </span>
-                      {heroFocus && <PriorityBadge priority={heroFocus.priority} />}
+                {/* Main Split Workspace: 7fr Focus Queue / 5fr Deadlines & Channel Pulse */}
+                <div className="command-split" data-animate="enter">
+                  {/* LEFT (7fr): Priority Focus Queue */}
+                  <section className="panel-flush" style={{ marginBottom: 0 }}>
+                    <div className="panel-head">
+                      <span className="panel-title">File prioritaire · Focus 5 minutes</span>
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-ghost"
+                        onClick={() => switchTab('inbox')}
+                      >
+                        Boîte complète →
+                      </button>
                     </div>
 
                     {loadingTab && !summary ? (
-                      <div>
-                        <div className="skeleton-line" style={{ width: '68%' }} />
-                        <div className="skeleton-line" style={{ width: '92%' }} />
-                        <div className="skeleton-line" style={{ width: '48%' }} />
+                      <div style={{ padding: 18 }}>
+                        <div className="shimmer-box" style={{ height: 96 }} />
                       </div>
                     ) : heroFocus ? (
                       <>
-                        <h3 style={{ margin: '4px 0 8px', fontSize: '1.22rem', letterSpacing: '-0.02em' }}>
-                          {heroFocus.subject || '(Sans sujet)'}
-                        </h3>
-                        <div className="cluster" style={{ marginBottom: 10 }}>
-                          {sourceById.get(heroFocus.source_id) && (
-                            <span className="badge badge-neutral">
-                              {sourceKindLabel(sourceById.get(heroFocus.source_id)!.kind)}
+                        <div className="focus-expanded">
+                          <div className="meta-line">
+                            <PriorityBadge priority={heroFocus.priority} />
+                            <span>
+                              {sourceById.get(heroFocus.source_id)
+                                ? sourceKindLabel(sourceById.get(heroFocus.source_id)!.kind)
+                                : 'Source'}
                             </span>
-                          )}
-                          {heroFocus.has_due && (
-                            <span className="badge badge-due">Échéance détectée</span>
-                          )}
-                          {!heroFocus.is_read && (
-                            <span className="badge badge-unread">Non lu</span>
-                          )}
-                          <span className="text-xs tabular">
-                            {formatDateTime(heroFocus.received_at)}
-                          </span>
+                            {heroFocus.has_due && (
+                              <>
+                                <span className="meta-sep">·</span>
+                                <span>Échéance détectée</span>
+                              </>
+                            )}
+                            {!heroFocus.is_read && (
+                              <>
+                                <span className="meta-sep">·</span>
+                                <span>Non lu</span>
+                              </>
+                            )}
+                            <span className="meta-sep">·</span>
+                            <span className="mono">{formatDateTime(heroFocus.received_at)}</span>
+                          </div>
+
+                          <h2 className="focus-subject">
+                            {heroFocus.subject || '(Sans sujet)'}
+                          </h2>
+                          <p className="focus-excerpt">
+                            {heroFocus.content
+                              ? heroFocus.content.slice(0, 220)
+                              : 'Contenu absent — placé en « À vérifier » sans extrapolation.'}
+                          </p>
+
+                          <div className="cluster">
+                            <button
+                              type="button"
+                              className="btn btn-primary"
+                              onClick={() => void generateDraftForMessage(heroFocus.id)}
+                            >
+                              <IconDraft size={15} />
+                              <span>Ouvrir le brouillon</span>
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-ghost"
+                              onClick={() => void openOriginMessage(heroFocus.id)}
+                            >
+                              Voir le fil
+                            </button>
+                          </div>
                         </div>
-                        <p className="muted" style={{ marginBottom: 18 }}>
-                          {heroFocus.content
-                            ? heroFocus.content.slice(0, 190)
-                            : 'Contenu indisponible — vérification humaine recommandée (non inventé).'}
-                        </p>
-                        <div className="cluster">
-                          <button
-                            type="button"
-                            className="btn btn-primary"
-                            onClick={() => void generateDraftForMessage(heroFocus.id)}
-                          >
-                            <IconDraft size={16} />
-                            <span>Ouvrir le brouillon</span>
-                          </button>
-                          <button
-                            type="button"
-                            className="btn"
-                            onClick={() => void openOriginMessage(heroFocus.id)}
-                          >
-                            Voir le message
-                          </button>
-                        </div>
+
+                        {remainingFocus.length > 0 && (
+                          <div>
+                            {remainingFocus.map((m) => {
+                              const src = sourceById.get(m.source_id);
+                              return (
+                                <button
+                                  key={m.id}
+                                  type="button"
+                                  className="hairline-row"
+                                  onClick={() => void openOriginMessage(m.id)}
+                                >
+                                  <span className="hairline-row-main">
+                                    <span
+                                      className={`status-dot ${
+                                        m.priority === 'P1'
+                                          ? 'status-dot-p1'
+                                          : m.priority === 'P2'
+                                            ? 'status-dot-p2'
+                                            : m.priority === 'review'
+                                              ? 'status-dot-review'
+                                              : 'status-dot-p3'
+                                      }`}
+                                    />
+                                    <strong
+                                      className="truncate"
+                                      style={{ fontWeight: m.is_read ? 500 : 600 }}
+                                    >
+                                      {m.subject || '(Sans sujet)'}
+                                    </strong>
+                                    {src && (
+                                      <span className="text-xs desktop-only">
+                                        · {sourceKindLabel(src.kind)}
+                                      </span>
+                                    )}
+                                  </span>
+                                  <span className="text-xs mono">
+                                    {formatDateTime(m.received_at)}
+                                  </span>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        )}
                       </>
                     ) : (
-                      <div className="empty-state" style={{ padding: '22px 8px' }}>
-                        <IconCheck size={24} />
-                        <h3>Tout est calme.</h3>
+                      <div className="empty-state">
+                        <IconCheck size={20} />
+                        <h3>Aucune priorité urgente</h3>
                         <p className="muted" style={{ margin: 0 }}>
-                          Aucune priorité P1 ou action urgente en attente pour les 5 prochaines minutes.
+                          Toutes les décisions critiques sont traitées.
                         </p>
                       </div>
                     )}
-                  </article>
+                  </section>
 
-                  <aside className="card" style={{ marginBottom: 0 }}>
-                    <div className="card-header">
-                      <h3 className="card-title">Ensuite</h3>
-                      <button
-                        type="button"
-                        className="btn btn-sm"
-                        onClick={() => setTab('inbox')}
-                      >
-                        Tout voir
-                      </button>
-                    </div>
-                    {nextQueue.length === 0 ? (
-                      <p className="muted" style={{ margin: '12px 0' }}>
-                        La file suivante est vide. Profitez de votre calme.
-                      </p>
-                    ) : (
-                      nextQueue.map((m) => (
+                  {/* RIGHT (5fr): Today's Deadlines & Channel Pulse */}
+                  <div>
+                    <section className="panel-flush">
+                      <div className="panel-head">
+                        <span className="panel-title">Échéances & dates à confirmer</span>
                         <button
-                          key={m.id}
                           type="button"
-                          className="queue-row"
-                          onClick={() => void openOriginMessage(m.id)}
+                          className="btn btn-sm btn-ghost"
+                          onClick={() => switchTab('reminders')}
                         >
-                          <div style={{ minWidth: 0 }}>
-                            <div className="cluster" style={{ marginBottom: 4 }}>
-                              <PriorityBadge priority={m.priority} />
-                              {!m.is_read && <span className="unread-dot" />}
-                            </div>
-                            <strong style={{ display: 'block', fontSize: '0.9rem' }}>
-                              {m.subject || '(Sans sujet)'}
-                            </strong>
-                            <span className="text-xs tabular">{formatDateTime(m.received_at)}</span>
-                          </div>
+                          Tout voir
                         </button>
-                      ))
-                    )}
-                  </aside>
-                </div>
+                      </div>
+                      {dashboardTasks.length === 0 ? (
+                        <div style={{ padding: '14px 16px' }} className="text-xs">
+                          Aucune échéance ouverte pour le moment.
+                        </div>
+                      ) : (
+                        dashboardTasks.map((t) => (
+                          <button
+                            key={t.id}
+                            type="button"
+                            className="hairline-row"
+                            onClick={() => switchTab('reminders')}
+                          >
+                            <span className="hairline-row-main">
+                              <span
+                                className={`status-dot ${
+                                  t.reminder_state === 'review'
+                                    ? 'status-dot-review'
+                                    : 'status-dot-p2'
+                                }`}
+                              />
+                              <span className="truncate">{t.title}</span>
+                            </span>
+                            <span className="text-xs mono">
+                              {t.due_at ? formatDateTime(t.due_at) : 'À confirmer'}
+                            </span>
+                          </button>
+                        ))
+                      )}
+                    </section>
 
-                {/* Discreet Connected Sources & Vault Health Strip */}
-                <section className="card vault-strip" data-animate="enter" aria-label="Santé des sources et coffre-fort">
-                  <div className="source-chips">
-                    <span className="badge badge-handled">
-                      <IconShield size={13} /> Coffre chiffré · MFA prêt
-                    </span>
-                    {sources.map((s) => (
-                      <span key={s.id} className="source-chip">
-                        <span
-                          className={`status-dot ${
-                            s.status === 'connected'
-                              ? 'status-dot-ok'
-                              : s.status === 'paused'
-                                ? 'status-dot-off'
-                                : 'status-dot-warn'
-                          }`}
-                        />
-                        <strong>{sourceKindLabel(s.kind)}</strong>
-                        <span className="text-xs tabular">{s.message_count}</span>
-                      </span>
-                    ))}
+                    <section className="panel-flush" style={{ marginBottom: 0 }}>
+                      <div className="panel-head">
+                        <span className="panel-title">Santé des canaux</span>
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-ghost"
+                          onClick={() => switchTab('sources')}
+                        >
+                          Gérer
+                        </button>
+                      </div>
+                      <table className="source-table" aria-label="Santé des sources">
+                        <tbody>
+                          {sources.map((s) => (
+                            <tr key={s.id}>
+                              <td>
+                                <span className="cluster" style={{ gap: 8 }}>
+                                  <span
+                                    className={`status-dot ${
+                                      s.status === 'connected'
+                                        ? 'status-dot-live'
+                                        : s.status === 'paused'
+                                          ? 'status-dot-off'
+                                          : 'status-dot-warn'
+                                    }`}
+                                  />
+                                  <span>{sourceKindLabel(s.kind)}</span>
+                                </span>
+                              </td>
+                              <td className="text-xs">{s.status}</td>
+                              <td>{s.message_count}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </section>
                   </div>
-                  <button
-                    type="button"
-                    className="btn btn-sm"
-                    onClick={() => setTab('sources')}
-                  >
-                    Gérer / Pause
-                  </button>
-                </section>
+                </div>
               </section>
             )}
 
             {/* ===============================================================
-                SCREEN 2 — BOÎTE DE RÉCEPTION INTELLIGENTE
+                SCREEN 2 — BOÎTE DE RÉCEPTION INTELLIGENTE (TRUE 3-PANE)
                =============================================================== */}
             {tab === 'inbox' && (
-              <section aria-label="Boîte de réception intelligente">
-                <div className="card" data-animate="enter" style={{ padding: '14px 16px' }}>
-                  <div className="filter-toolbar" style={{ marginBottom: 10 }}>
-                    <div className="segmented" role="group" aria-label="Filtrer par priorité">
-                      {(
-                        [
-                          ['', 'Tous'],
-                          ['P1', 'P1'],
-                          ['P2', 'P2'],
-                          ['P3', 'P3'],
-                          ['review', 'À vérifier'],
-                        ] as const
-                      ).map(([val, label]) => (
-                        <button
-                          key={val || 'all'}
-                          type="button"
-                          className="seg-btn"
-                          aria-pressed={filterPriority === val}
-                          onClick={() => {
-                            setFilterPriority(val);
-                            setInboxOffset(0);
-                          }}
-                        >
-                          {label}
-                        </button>
-                      ))}
-                    </div>
+              <>
+                <div className="inbox-bar" data-animate="enter">
+                  <div className="segmented" role="group" aria-label="Filtrer par priorité">
+                    {(
+                      [
+                        ['', 'Tous'],
+                        ['P1', 'P1'],
+                        ['P2', 'P2'],
+                        ['P3', 'P3'],
+                        ['review', 'À vérifier'],
+                      ] as const
+                    ).map(([val, label]) => (
+                      <button
+                        key={val || 'all'}
+                        type="button"
+                        className="seg-btn"
+                        aria-pressed={filterPriority === val}
+                        onClick={() => {
+                          captureInboxFlip();
+                          setFilterPriority(val);
+                          setInboxOffset(0);
+                        }}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
 
+                  <input
+                    aria-label="Rechercher dans la boîte de réception"
+                    placeholder="Rechercher…"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    style={{ flex: '1 1 180px', maxWidth: 260, minHeight: 32 }}
+                  />
+
+                  <select
+                    aria-label="Filtrer par source"
+                    value={filterSource}
+                    onChange={(e) => {
+                      captureInboxFlip();
+                      setFilterSource(e.target.value);
+                      setInboxOffset(0);
+                    }}
+                    style={{ width: 'auto', minWidth: 140, minHeight: 32 }}
+                  >
+                    <option value="">Toutes sources</option>
+                    {sources.map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {sourceKindLabel(s.kind)}
+                      </option>
+                    ))}
+                  </select>
+
+                  <select
+                    aria-label="Filtrer par lecture"
+                    value={filterRead}
+                    onChange={(e) => {
+                      captureInboxFlip();
+                      setFilterRead(e.target.value as '' | 'unread' | 'read');
+                      setInboxOffset(0);
+                    }}
+                    style={{ width: 'auto', minWidth: 115, minHeight: 32 }}
+                  >
+                    <option value="">Tous</option>
+                    <option value="unread">Non lus</option>
+                    <option value="read">Lus</option>
+                  </select>
+
+                  <label className="filter-check">
                     <input
-                      aria-label="Rechercher dans la boîte de réception"
-                      placeholder="Rechercher dans les messages déchiffrés…"
-                      value={searchQuery}
-                      onChange={(e) => setSearchQuery(e.target.value)}
-                      style={{ flex: '1 1 210px', maxWidth: 320 }}
+                      type="checkbox"
+                      checked={filterHasDue}
+                      onChange={(e) => {
+                        captureInboxFlip();
+                        setFilterHasDue(e.target.checked);
+                        setInboxOffset(0);
+                      }}
                     />
-                  </div>
+                    <span>Échéance</span>
+                  </label>
 
-                  <div className="filter-toolbar" style={{ marginBottom: 0 }}>
-                    <select
-                      aria-label="Filtrer par source"
-                      value={filterSource}
+                  <label className="filter-check">
+                    <input
+                      type="checkbox"
+                      checked={filterUnhandledOnly}
                       onChange={(e) => {
-                        setFilterSource(e.target.value);
+                        captureInboxFlip();
+                        setFilterUnhandledOnly(e.target.checked);
                         setInboxOffset(0);
                       }}
-                      style={{ width: 'auto', minWidth: 165 }}
-                    >
-                      <option value="">Toutes les sources</option>
-                      {sources.map((s) => (
-                        <option key={s.id} value={s.id}>
-                          {s.label} ({sourceKindLabel(s.kind)})
-                        </option>
-                      ))}
-                    </select>
+                    />
+                    <span>À traiter</span>
+                  </label>
 
-                    <select
-                      aria-label="Filtrer par lecture"
-                      value={filterRead}
-                      onChange={(e) => {
-                        setFilterRead(e.target.value as '' | 'unread' | 'read');
-                        setInboxOffset(0);
-                      }}
-                      style={{ width: 'auto', minWidth: 140 }}
-                    >
-                      <option value="">Lus et non lus</option>
-                      <option value="unread">Non lus</option>
-                      <option value="read">Lus</option>
-                    </select>
-
-                    <label className="filter-check">
-                      <input
-                        type="checkbox"
-                        checked={filterHasDue}
-                        onChange={(e) => {
-                          setFilterHasDue(e.target.checked);
-                          setInboxOffset(0);
-                        }}
-                      />
-                      <span>Avec échéance</span>
-                    </label>
-
-                    <label className="filter-check">
-                      <input
-                        type="checkbox"
-                        checked={filterUnhandledOnly}
-                        onChange={(e) => {
-                          setFilterUnhandledOnly(e.target.checked);
-                          setInboxOffset(0);
-                        }}
-                      />
-                      <span>À traiter</span>
-                    </label>
-
-                    <button
-                      type="button"
-                      className="btn btn-sm"
-                      onClick={() => void loadTab('inbox')}
-                    >
-                      Actualiser
-                    </button>
-                  </div>
+                  <span className="text-xs desktop-only" style={{ marginLeft: 'auto' }}>
+                    <span className="kbd-key">J</span> / <span className="kbd-key">K</span>
+                  </span>
                 </div>
 
-                {/* Master-Detail Split */}
+                {/* Pane 2 (Queue 360px) + Pane 3 (Detail + Inline AI Draft) */}
                 <div
-                  className={`inbox-split${mobileDetailOpen && selectedMsg ? ' mobile-detail-open' : ''}`}
+                  className={`inbox-panes${mobileDetailOpen && selectedMsg ? ' mobile-detail-open' : ''}`}
                   data-animate="enter"
                 >
-                  <div className="inbox-list">
+                  <div ref={inboxQueueRef} className="inbox-queue">
                     {messages && messages.items.length === 0 && (
-                      <div className="card empty-state">
-                        <IconCheck size={24} />
-                        <h3>Aucun message à afficher</h3>
+                      <div className="empty-state">
+                        <IconCheck size={20} />
+                        <h3>File vide</h3>
                         <p className="muted" style={{ margin: 0 }}>
-                          Tout est calme pour cette combinaison de filtres.
+                          Aucun message pour ces filtres.
                         </p>
                       </div>
                     )}
@@ -1392,72 +1763,52 @@ export default function App() {
                     {messages?.items.map((m) => {
                       const src = sourceById.get(m.source_id);
                       const isSel = selectedMsg?.id === m.id;
+                      const stateNote = m.is_handled
+                        ? 'Traité'
+                        : m.has_due
+                          ? 'Échéance à confirmer'
+                          : m.priority === 'P1'
+                            ? 'Réponse attendue'
+                            : !m.is_read
+                              ? 'Non lu'
+                              : '';
+
                       return (
                         <article
                           key={m.id}
-                          className={`msg-card prio-${m.priority}${m.is_read ? '' : ' is-unread'}${m.is_handled ? ' is-handled' : ''}${isSel ? ' is-selected' : ''}`}
+                          data-flip-id={m.id}
+                          className={`msg-row${m.is_handled ? ' is-handled' : ''}${isSel ? ' is-selected' : ''}`}
                           onClick={() => void openMessage(m.id)}
                         >
-                          <div className="row" style={{ marginBottom: 4 }}>
-                            <div className="cluster">
-                              {!m.is_read && <span className="unread-dot" aria-label="Non lu" />}
+                          <div className="row" style={{ gap: 6 }}>
+                            <div className="meta-line">
                               <PriorityBadge priority={m.priority} />
-                              {src && (
-                                <span className="badge badge-neutral">
-                                  {sourceKindLabel(src.kind)}
-                                </span>
-                              )}
-                              {m.has_due && <span className="badge badge-due">Échéance</span>}
-                              {m.is_handled && (
-                                <span className="badge badge-handled">
-                                  <IconCheck size={12} /> Traité
-                                </span>
+                              {src && <span>{sourceKindLabel(src.kind)}</span>}
+                              {stateNote && (
+                                <>
+                                  <span className="meta-sep">·</span>
+                                  <span>{stateNote}</span>
+                                </>
                               )}
                             </div>
-                            <span className="text-xs tabular">{formatDateTime(m.received_at)}</span>
+                            <span className="text-xs mono">{formatDateTime(m.received_at)}</span>
                           </div>
 
                           <h3
-                            className="msg-subject"
-                            style={{ fontWeight: m.is_read ? 500 : 700 }}
+                            className="msg-row-subject"
+                            style={{ fontWeight: m.is_read ? 500 : 600 }}
                           >
                             {m.subject || '(Sans sujet)'}
                           </h3>
-                          <p className="msg-preview">
-                            {m.content
-                              ? m.content
-                              : 'Contenu indisponible — acheminé dans « À vérifier » sans extrapolation.'}
+                          <p className="msg-row-preview">
+                            {m.content || 'Contenu indisponible — acheminé dans « À vérifier ».'}
                           </p>
-
-                          <div
-                            className="cluster"
-                            onClick={(e) => e.stopPropagation()}
-                          >
-                            <button
-                              type="button"
-                              className="btn btn-sm"
-                              onClick={() =>
-                                void updateMessageState(m.id, { is_read: !m.is_read })
-                              }
-                            >
-                              {m.is_read ? 'Marquer non lu' : 'Marquer lu'}
-                            </button>
-                            <button
-                              type="button"
-                              className="btn btn-sm"
-                              onClick={() =>
-                                void updateMessageState(m.id, { is_handled: !m.is_handled })
-                              }
-                            >
-                              {m.is_handled ? 'Rouvrir' : 'Marquer traité'}
-                            </button>
-                          </div>
                         </article>
                       );
                     })}
 
                     {messages && messages.total > 0 && (
-                      <div className="row" style={{ marginTop: 6 }}>
+                      <div className="row" style={{ padding: '10px 14px', marginTop: 'auto', borderTop: '1px solid var(--border)' }}>
                         <button
                           type="button"
                           className="btn btn-sm"
@@ -1466,8 +1817,8 @@ export default function App() {
                         >
                           Précédent
                         </button>
-                        <span className="text-xs tabular">
-                          {messages.offset + 1}–{Math.min(messages.offset + messages.limit, messages.total)} sur {messages.total}
+                        <span className="text-xs mono">
+                          {messages.offset + 1}–{Math.min(messages.offset + messages.limit, messages.total)}/{messages.total}
                         </span>
                         <button
                           type="button"
@@ -1481,119 +1832,145 @@ export default function App() {
                     )}
                   </div>
 
-                  {/* Detail Reading & Action Pane */}
+                  {/* Pane 3: Live Message Detail + Inline Editable AI Draft */}
                   <section
                     ref={detailPaneRef}
-                    className="card detail-pane"
+                    className="inbox-detail"
                     aria-label="Détail du message"
                   >
                     {selectedMsg ? (
                       <>
-                        <div className="row" style={{ marginBottom: 10 }}>
+                        <div className="row" style={{ marginBottom: 12 }}>
                           <button
                             type="button"
                             className="btn btn-sm mobile-only"
                             onClick={() => setMobileDetailOpen(false)}
                           >
-                            <IconChevronLeft size={16} /> Retour
+                            <IconChevronLeft size={15} /> Retour
                           </button>
-                          <div className="cluster">
+                          <div className="meta-line">
                             <PriorityBadge priority={selectedMsg.priority} />
-                            <span
-                              className={`badge ${selectedMsg.is_read ? 'badge-neutral' : 'badge-unread'}`}
+                            <span>{selectedMsg.is_read ? 'Lu' : 'Non lu'}</span>
+                            <span className="meta-sep">·</span>
+                            <span>{selectedMsg.is_handled ? 'Traité' : 'À traiter'}</span>
+                            <span className="meta-sep">·</span>
+                            <span className="mono">{formatDateTime(selectedMsg.received_at)}</span>
+                          </div>
+                          <div className="cluster">
+                            <button
+                              type="button"
+                              className="btn btn-sm"
+                              onClick={() =>
+                                void updateMessageState(selectedMsg.id, {
+                                  is_read: !selectedMsg.is_read,
+                                })
+                              }
                             >
-                              {selectedMsg.is_read ? 'Lu' : 'Non lu'}
-                            </span>
-                            <span
-                              className={`badge ${selectedMsg.is_handled ? 'badge-handled' : 'badge-neutral'}`}
+                              {selectedMsg.is_read ? 'Marquer non lu' : 'Marquer lu'}
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-sm"
+                              onClick={() =>
+                                void updateMessageState(selectedMsg.id, {
+                                  is_handled: !selectedMsg.is_handled,
+                                })
+                              }
                             >
-                              {selectedMsg.is_handled ? 'Traité' : 'À traiter'}
-                            </span>
+                              {selectedMsg.is_handled ? 'Rouvrir' : 'Marquer traité'}
+                            </button>
                           </div>
                         </div>
 
-                        <h3 style={{ margin: '0 0 6px', fontSize: '1.15rem' }}>
+                        <h2 style={{ fontSize: '1.15rem', marginBottom: 6 }}>
                           {selectedMsg.subject || '(Sans sujet)'}
-                        </h3>
+                        </h2>
                         {selectedMsg.sender && (
-                          <p className="text-xs" style={{ margin: '0 0 12px' }}>
-                            De : <strong>{selectedMsg.sender}</strong> · {formatDateTime(selectedMsg.received_at)}
-                          </p>
+                          <div className="text-xs mono" style={{ marginBottom: 12 }}>
+                            De : {selectedMsg.sender}
+                          </div>
                         )}
 
-                        {/* AI Explainability Block */}
-                        <div className="rationale-box">
-                          <div className="cluster" style={{ marginBottom: 4 }}>
-                            <IconSparkle size={15} />
-                            <strong>Transparence IA</strong>
-                          </div>
-                          {selectedMsg.classifications[0] ? (
-                            <p className="muted" style={{ margin: 0 }}>
-                              {selectedMsg.classifications[0].reason ||
-                                `Classé ${selectedMsg.priority} (confiance ${Math.round(selectedMsg.classifications[0].confidence * 100)} %).`}
-                            </p>
-                          ) : (
-                            <p className="muted" style={{ margin: 0 }}>
-                              {selectedMsg.content_state === 'missing'
-                                ? 'Contenu absent (ex. notification LinkedIn sans aperçu) — placé en « À vérifier » sans rien inventer.'
+                        <div className="rationale-bar">
+                          <span className="eyebrow" style={{ marginBottom: 4 }}>
+                            <IconSparkle size={12} /> Transparence IA
+                          </span>
+                          <div className="muted">
+                            {selectedMsg.classifications[0]
+                              ? selectedMsg.classifications[0].reason ||
+                                `Classé ${selectedMsg.priority} · confiance ${Math.round(selectedMsg.classifications[0].confidence * 100)} %.`
+                              : selectedMsg.content_state === 'missing'
+                                ? 'Contenu absent — placé en « À vérifier » sans rien inventer.'
                                 : 'En attente d’analyse ou classé manuellement.'}
-                            </p>
-                          )}
+                          </div>
                         </div>
 
-                        <p style={{ whiteSpace: 'pre-wrap', lineHeight: 1.6 }}>
+                        <p style={{ whiteSpace: 'pre-wrap', lineHeight: 1.65, margin: '12px 0' }}>
                           {selectedMsg.content ||
                             'Contenu indisponible (SmartNotify AI n’invente jamais un message absent).'}
                         </p>
 
                         {selectedMsg.extractions.length > 0 && (
-                          <div className="card" style={{ background: 'var(--bg-canvas)', padding: 14 }}>
+                          <div className="panel" style={{ marginTop: 14 }}>
                             <span className="eyebrow">Pièces jointes & extractions</span>
                             {selectedMsg.extractions.map((ex) => (
-                              <p key={ex.id} className="muted" style={{ margin: '8px 0 0' }}>
-                                <strong>[{ex.modality.toUpperCase()} · {ex.state}]</strong>{' '}
+                              <p key={ex.id} className="muted" style={{ margin: '6px 0 0' }}>
+                                <strong className="mono">[{ex.modality.toUpperCase()} · {ex.state}]</strong>{' '}
                                 {ex.text || ex.error_code || 'Aucun texte extrait'}
                               </p>
                             ))}
                           </div>
                         )}
 
-                        <div className="cluster" style={{ marginTop: 16 }}>
-                          <button
-                            type="button"
-                            className="btn btn-primary"
-                            disabled={draftBusy}
-                            onClick={() => void generateDraftForMessage(selectedMsg.id)}
-                          >
-                            <IconDraft size={16} />
-                            <span>{draftBusy ? 'Préparation…' : 'Préparer un brouillon'}</span>
-                          </button>
-                          <button
-                            type="button"
-                            className="btn"
-                            onClick={() =>
-                              void updateMessageState(selectedMsg.id, {
-                                is_read: !selectedMsg.is_read,
-                              })
-                            }
-                          >
-                            {selectedMsg.is_read ? 'Marquer non lu' : 'Marquer lu'}
-                          </button>
-                          <button
-                            type="button"
-                            className="btn"
-                            onClick={() =>
-                              void updateMessageState(selectedMsg.id, {
-                                is_handled: !selectedMsg.is_handled,
-                              })
-                            }
-                          >
-                            {selectedMsg.is_handled ? 'Rouvrir' : 'Marquer traité'}
-                          </button>
+                        {/* Inline Editable AI Draft Panel (Absolute Human Control) */}
+                        <div className="inline-draft-box">
+                          <div className="row" style={{ marginBottom: 10 }}>
+                            <span className="eyebrow" style={{ color: 'var(--accent)' }}>
+                              <IconShield size={13} /> Brouillon IA modifiable · Aucun envoi automatique
+                            </span>
+                            <button
+                              type="button"
+                              className="btn btn-sm btn-primary"
+                              disabled={draftBusy}
+                              onClick={() => void generateDraftForMessage(selectedMsg.id, true)}
+                            >
+                              <IconDraft size={14} />
+                              <span>{draftBusy ? 'Génération…' : inlineDraft ? 'Régénérer' : 'Préparer un brouillon'}</span>
+                            </button>
+                          </div>
+
+                          {inlineDraft && (
+                            <>
+                              <textarea
+                                aria-label="Brouillon IA en ligne"
+                                rows={5}
+                                value={inlineDraftText}
+                                onChange={(e) => setInlineDraftText(e.target.value)}
+                              />
+                              <div className="cluster" style={{ marginTop: 10 }}>
+                                <button
+                                  ref={inlineCopyBtnRef}
+                                  type="button"
+                                  className="btn btn-primary btn-sm"
+                                  onClick={() => void copyInlineDraft()}
+                                >
+                                  {inlineCopied ? <IconCheck size={14} /> : <IconCopy size={14} />}
+                                  <span>{inlineCopied ? 'Copié ✓' : 'Copier le brouillon'}</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  className="btn btn-sm"
+                                  onClick={() => void saveInlineDraft()}
+                                >
+                                  Enregistrer
+                                </button>
+                              </div>
+                            </>
+                          )}
                         </div>
 
                         <div className="cluster" style={{ marginTop: 14, paddingTop: 12, borderTop: '1px solid var(--border)' }}>
-                          <span className="text-xs">Corriger la priorité :</span>
+                          <span className="text-xs mono">Corriger priorité :</span>
                           {(['P1', 'P2', 'P3', 'review'] as Priority[]).map((p) => (
                             <button
                               key={p}
@@ -1607,17 +1984,17 @@ export default function App() {
                         </div>
                       </>
                     ) : (
-                      <div className="empty-state">
-                        <IconInbox size={26} />
+                      <div className="empty-state" style={{ marginTop: 48 }}>
+                        <IconInbox size={22} />
                         <h3>Sélectionnez un message</h3>
                         <p className="muted" style={{ margin: 0 }}>
-                          Consultez le détail, l’explication IA et préparez un brouillon sans quitter votre flux.
+                          Utilisez <span className="kbd-key">J</span> / <span className="kbd-key">K</span> ou cliquez sur une ligne pour trier et préparer un brouillon.
                         </p>
                       </div>
                     )}
                   </section>
                 </div>
-              </section>
+              </>
             )}
 
             {/* ===============================================================
@@ -1625,25 +2002,25 @@ export default function App() {
                =============================================================== */}
             {tab === 'drafts' && (
               <section aria-label="Brouillons IA">
-                <div className="copilot-banner" data-animate="enter">
+                <div className="copilot-strip" data-animate="enter">
                   <span className="cluster">
-                    <IconShield size={17} />
+                    <IconShield size={15} />
                     <span>Brouillon IA modifiable · Aucun envoi automatique</span>
                   </span>
-                  <span className="text-xs" style={{ color: 'inherit' }}>
-                    Vous gardez le contrôle absolu : relisez, ajustez, copiez.
+                  <span className="text-xs mono" style={{ color: 'inherit' }}>
+                    Relecture & copie manuelles obligatoires
                   </span>
                 </div>
 
                 {drafts.length === 0 && !selectedDraft ? (
-                  <div className="card empty-state" data-animate="enter">
-                    <IconDraft size={26} />
+                  <div className="panel empty-state" data-animate="enter">
+                    <IconDraft size={22} />
                     <h3>Aucun brouillon préparé</h3>
                     <p className="muted">
-                      Ouvrez un message dans la Boîte de réception et cliquez sur « Préparer un brouillon ».
+                      Sélectionnez un message dans la Boîte de réception pour générer une proposition.
                     </p>
-                    <button type="button" className="btn btn-primary" onClick={() => setTab('inbox')}>
-                      Aller à la Boîte de réception
+                    <button type="button" className="btn btn-primary" onClick={() => switchTab('inbox')}>
+                      Ouvrir la Boîte
                     </button>
                   </div>
                 ) : (
@@ -1653,20 +2030,19 @@ export default function App() {
                         <button
                           key={d.id}
                           type="button"
-                          className={`btn btn-sm${selectedDraft?.id === d.id ? ' btn-rose' : ''}`}
+                          className={`btn btn-sm${selectedDraft?.id === d.id ? ' btn-primary' : ''}`}
                           onClick={() => void openDraft(d.id)}
                         >
                           <span>{d.subject || `Brouillon ${d.id.slice(0, 6)}`}</span>
-                          <span className="text-xs">· v{d.version}</span>
+                          <span className="mono" style={{ opacity: 0.75 }}>v{d.version}</span>
                         </button>
                       ))}
                     </div>
 
                     {selectedDraft && (
                       <div className="draft-split" data-animate="enter">
-                        {/* Left: Original Message Context (collapsible on mobile) */}
-                        <article className="card" style={{ marginBottom: 0 }}>
-                          <div className="card-header">
+                        <article className="panel" style={{ marginBottom: 0 }}>
+                          <div className="row" style={{ marginBottom: 10 }}>
                             <span className="eyebrow">Message d’origine</span>
                             <button
                               type="button"
@@ -1688,13 +2064,13 @@ export default function App() {
                           >
                             {draftOriginMsg ? (
                               <>
-                                <h3 style={{ margin: '0 0 6px' }}>
+                                <h3 style={{ marginBottom: 6 }}>
                                   {draftOriginMsg.subject || '(Sans sujet)'}
                                 </h3>
                                 {draftOriginMsg.sender && (
-                                  <p className="text-xs" style={{ margin: '0 0 10px' }}>
+                                  <div className="text-xs mono" style={{ marginBottom: 10 }}>
                                     De : {draftOriginMsg.sender}
-                                  </p>
+                                  </div>
                                 )}
                                 <p style={{ whiteSpace: 'pre-wrap' }}>
                                   {draftOriginMsg.content || 'Contenu indisponible.'}
@@ -1702,43 +2078,47 @@ export default function App() {
                               </>
                             ) : (
                               <p className="muted">
-                                Contexte du message d’origine disponible depuis la Boîte de réception.
+                                Contexte disponible depuis la Boîte de réception.
                               </p>
                             )}
                           </div>
                         </article>
 
-                        {/* Right: Editable Draft Canvas */}
-                        <article className="card" style={{ marginBottom: 0 }}>
-                          <div className="card-header">
-                            <div>
-                              <span className="badge badge-unread">
-                                Brouillon IA · Non envoyé
-                              </span>
-                              <span className="text-xs" style={{ marginLeft: 8 }}>
-                                v{selectedDraft.version} · {draftDirty ? 'Modifications non enregistrées' : 'Enregistré'}
-                              </span>
+                        <article ref={draftCanvasRef} className="panel" style={{ marginBottom: 0 }}>
+                          <div className="row" style={{ marginBottom: 12 }}>
+                            <div className="meta-line">
+                              <span className="status-tag status-tag-accent">Non envoyé</span>
+                              <span className="mono">v{selectedDraft.version}</span>
+                              <span className="meta-sep">·</span>
+                              <span>{draftDirty ? 'Non enregistré' : 'Enregistré'}</span>
                             </div>
                             {activeDraftMeta && (
-                              <span className="badge badge-neutral">
+                              <span className="text-xs mono">
                                 {activeDraftMeta.delivery_mode === 'copy_only'
-                                  ? 'Copie uniquement'
-                                  : 'Gmail (confirmation requise)'}
+                                  ? 'Copie manuelle'
+                                  : 'Gmail (validation requise)'}
                               </span>
                             )}
                           </div>
 
                           <div className="row" style={{ marginBottom: 12 }}>
-                            <span className="text-xs">Ton proposé :</span>
+                            <span className="text-xs mono">Ton :</span>
                             <div className="segmented" role="group" aria-label="Sélecteur de ton">
                               {TONES.map((t) => (
                                 <button
                                   key={t.id}
                                   type="button"
-                                  className="seg-btn"
+                                  className="seg-btn has-flip-pill"
                                   aria-pressed={draftTone === t.id}
-                                  onClick={() => setDraftTone(t.id)}
+                                  onClick={(e) => switchTone(t.id, e.currentTarget)}
                                 >
+                                  {draftTone === t.id && (
+                                    <span
+                                      className="seg-active-pill"
+                                      data-flip-id="tone-active-pill"
+                                      aria-hidden="true"
+                                    />
+                                  )}
                                   {t.label}
                                 </button>
                               ))}
@@ -1766,7 +2146,7 @@ export default function App() {
                               className="btn btn-primary"
                               onClick={() => void copyDraft()}
                             >
-                              {copiedJustNow ? <IconCheck size={16} /> : <IconCopy size={16} />}
+                              {copiedJustNow ? <IconCheck size={15} /> : <IconCopy size={15} />}
                               <span>{copiedJustNow ? 'Copié ✓' : 'Copier le brouillon'}</span>
                             </button>
                             <button
@@ -1778,11 +2158,11 @@ export default function App() {
                             </button>
                             <button
                               type="button"
-                              className="btn btn-rose"
+                              className="btn btn-ghost"
                               disabled={draftBusy}
                               onClick={() => void regenerateSelectedDraft(draftTone)}
                             >
-                              <IconSparkle size={15} />
+                              <IconSparkle size={14} />
                               <span>Régénérer</span>
                             </button>
                           </div>
@@ -1803,18 +2183,32 @@ export default function App() {
                   <div className="segmented" role="group" aria-label="Mode d'affichage">
                     <button
                       type="button"
-                      className="seg-btn"
+                      className="seg-btn has-flip-pill"
                       aria-pressed={taskViewMode === 'list'}
-                      onClick={() => setTaskViewMode('list')}
+                      onClick={() => switchTaskView('list')}
                     >
+                      {taskViewMode === 'list' && (
+                        <span
+                          className="seg-active-pill"
+                          data-flip-id="taskview-active-pill"
+                          aria-hidden="true"
+                        />
+                      )}
                       Liste
                     </button>
                     <button
                       type="button"
-                      className="seg-btn"
+                      className="seg-btn has-flip-pill"
                       aria-pressed={taskViewMode === 'calendar'}
-                      onClick={() => setTaskViewMode('calendar')}
+                      onClick={() => switchTaskView('calendar')}
                     >
+                      {taskViewMode === 'calendar' && (
+                        <span
+                          className="seg-active-pill"
+                          data-flip-id="taskview-active-pill"
+                          aria-hidden="true"
+                        />
+                      )}
                       Calendrier
                     </button>
                   </div>
@@ -1824,7 +2218,7 @@ export default function App() {
                       aria-label="Filtrer tâches par source"
                       value={taskFilterSource}
                       onChange={(e) => setTaskFilterSource(e.target.value)}
-                      style={{ width: 'auto', minWidth: 155 }}
+                      style={{ width: 'auto', minWidth: 145 }}
                     >
                       <option value="">Toutes sources</option>
                       <option value="manual">iPhone / Manuel</option>
@@ -1837,7 +2231,7 @@ export default function App() {
                       aria-label="Filtrer tâches par état"
                       value={taskFilterState}
                       onChange={(e) => setTaskFilterState(e.target.value)}
-                      style={{ width: 'auto', minWidth: 135 }}
+                      style={{ width: 'auto', minWidth: 130 }}
                     >
                       <option value="">Tous états</option>
                       <option value="open">Ouvertes</option>
@@ -1850,29 +2244,27 @@ export default function App() {
                   </div>
                 </div>
 
-                {/* Dedicated Ambiguous Dates Validation Block */}
                 {taskGroups.ambiguous.length > 0 && (
                   <section
                     className="ambiguous-panel"
                     data-animate="enter"
                     aria-label="Dates ambiguës à confirmer"
                   >
-                    <div className="cluster" style={{ marginBottom: 10 }}>
-                      <IconClock size={18} />
-                      <h3 className="card-title">Dates ambiguës à confirmer</h3>
-                      <span className="badge badge-review tabular">
+                    <div className="cluster" style={{ marginBottom: 8 }}>
+                      <IconClock size={16} />
+                      <h3 className="panel-title">Dates ambiguës à confirmer</h3>
+                      <span className="status-tag status-tag-review">
                         {taskGroups.ambiguous.length}
                       </span>
                     </div>
-                    <p className="muted" style={{ marginTop: 0, marginBottom: 14 }}>
-                      Ces échéances détectées manquent de précision (ex. « vendredi »). Confirmez la date exacte avant qu’un rappel ne soit programmé.
+                    <p className="muted" style={{ marginTop: 0, marginBottom: 12 }}>
+                      Ces échéances détectées manquent de précision (ex. « vendredi »). Confirmez la date exacte avant qu’un rappel ne soit planifié.
                     </p>
                     {taskGroups.ambiguous.map(renderTaskRow)}
                   </section>
                 )}
 
-                {/* Quick Manual Task Creation */}
-                <form className="card" data-animate="enter" onSubmit={createTask}>
+                <form className="panel" data-animate="enter" onSubmit={createTask}>
                   <div className="cluster">
                     <input
                       aria-label="Titre de la nouvelle tâche"
@@ -1887,7 +2279,7 @@ export default function App() {
                       aria-label="Échéance de la nouvelle tâche"
                       value={newTaskDue}
                       onChange={(e) => setNewTaskDue(e.target.value)}
-                      style={{ width: 'auto', minWidth: 210 }}
+                      style={{ width: 'auto', minWidth: 205 }}
                     />
                     <button className="btn btn-primary">Ajouter</button>
                   </div>
@@ -1895,11 +2287,11 @@ export default function App() {
 
                 <div ref={taskViewRef}>
                   {unifiedTasks.length === 0 && (
-                    <div className="card empty-state">
-                      <IconCheck size={24} />
+                    <div className="panel empty-state">
+                      <IconCheck size={20} />
                       <h3>Aucune tâche en attente</h3>
                       <p className="muted" style={{ margin: 0 }}>
-                        Vos réunions, devoirs et échéances confirmées apparaîtront ici.
+                        Les réunions et échéances confirmées apparaîtront ici.
                       </p>
                     </div>
                   )}
@@ -1937,21 +2329,21 @@ export default function App() {
                     <div className="calendar-grid">
                       {taskGroups.sortedDays.map(([dayKey, items]) => (
                         <section key={dayKey} className="calendar-day" aria-label={dayKey}>
-                          <h4 className="tabular">{formatDayHeading(dayKey)}</h4>
+                          <h4>{formatDayHeading(dayKey)}</h4>
                           {items.map((item) => (
                             <div key={item.id} className="calendar-item">
-                              <strong>{item.title}</strong>
-                              <div className="text-xs tabular" style={{ marginTop: 4 }}>
+                              <strong style={{ display: 'block', fontSize: '0.84rem' }}>{item.title}</strong>
+                              <div className="text-xs mono" style={{ marginTop: 4 }}>
                                 {formatDateTime(item.due_at)} · {sourceKindLabel(item.source_kind)}
                               </div>
                               {item.message_id && (
                                 <button
                                   type="button"
-                                  className="btn btn-sm"
-                                  style={{ marginTop: 8 }}
+                                  className="btn btn-sm btn-ghost"
+                                  style={{ marginTop: 6, paddingLeft: 0 }}
                                   onClick={() => void openOriginMessage(item.message_id!)}
                                 >
-                                  Message d’origine
+                                  Message d’origine →
                                 </button>
                               )}
                             </div>
@@ -1969,33 +2361,27 @@ export default function App() {
                =============================================================== */}
             {tab === 'sources' && (
               <section aria-label="Sources connectées">
-                <div className="greeting-block" data-animate="enter">
-                  <h2 className="greeting-title">Sources & Coffre-fort</h2>
-                  <p className="greeting-sub">
-                    Contrôle explicite par source : mettez en pause ou révoquez un accès en un clic.
-                  </p>
-                </div>
                 {sources.map((s) => (
-                  <article key={s.id} className="card" data-animate="enter">
+                  <article key={s.id} className="panel" data-animate="enter">
                     <div className="row">
                       <div className="cluster">
                         <span
                           className={`status-dot ${
                             s.status === 'connected'
-                              ? 'status-dot-ok'
+                              ? 'status-dot-live'
                               : s.status === 'paused'
                                 ? 'status-dot-off'
                                 : 'status-dot-warn'
                           }`}
                         />
                         <strong>{s.label}</strong>
-                        <span className="badge badge-neutral">{sourceKindLabel(s.kind)}</span>
+                        <span className="text-xs mono">· {sourceKindLabel(s.kind)}</span>
                       </div>
-                      <span className="text-xs tabular">
+                      <span className="text-xs mono">
                         {s.status} · {s.message_count} messages
                       </span>
                     </div>
-                    <p className="muted" style={{ margin: '10px 0 14px' }}>
+                    <p className="muted" style={{ margin: '8px 0 12px' }}>
                       {s.capabilities.limits}
                     </p>
                     {s.last_error && <div className="error-banner">{s.last_error}</div>}
@@ -2014,7 +2400,7 @@ export default function App() {
                       </button>
                       <button
                         type="button"
-                        className="btn btn-sm btn-rose"
+                        className="btn btn-sm btn-danger"
                         onClick={() => setConfirmSource({ source: s, action: 'revoke' })}
                       >
                         Révoquer l’accès
@@ -2026,18 +2412,12 @@ export default function App() {
             )}
 
             {/* ===============================================================
-                IMPORTER (PC & iPHONE)
+                IMPORTER
                =============================================================== */}
             {tab === 'import' && (
               <section aria-label="Import volontaire">
-                <div className="greeting-block" data-animate="enter">
-                  <h2 className="greeting-title">Importer un contenu</h2>
-                  <p className="greeting-sub">
-                    Partagez un texte, un PDF, une capture ou une note vocale (≤ 10 Mio) pour analyse chiffrée.
-                  </p>
-                </div>
-                <form className="card" data-animate="enter" onSubmit={submitShare}>
-                  <label htmlFor="imp-subj" className="text-xs" style={{ display: 'block', marginBottom: 6 }}>
+                <form className="panel" data-animate="enter" onSubmit={submitShare}>
+                  <label htmlFor="imp-subj" className="text-xs mono" style={{ display: 'block', marginBottom: 5 }}>
                     Sujet (optionnel)
                   </label>
                   <input
@@ -2045,7 +2425,7 @@ export default function App() {
                     value={shareSubject}
                     onChange={(e) => setShareSubject(e.target.value)}
                   />
-                  <label htmlFor="imp-text" className="text-xs" style={{ display: 'block', margin: '12px 0 6px' }}>
+                  <label htmlFor="imp-text" className="text-xs mono" style={{ display: 'block', margin: '12px 0 5px' }}>
                     Texte ou extrait copié
                   </label>
                   <textarea
@@ -2054,7 +2434,7 @@ export default function App() {
                     value={shareText}
                     onChange={(e) => setShareText(e.target.value)}
                   />
-                  <label htmlFor="imp-file" className="text-xs" style={{ display: 'block', margin: '12px 0 6px' }}>
+                  <label htmlFor="imp-file" className="text-xs mono" style={{ display: 'block', margin: '12px 0 5px' }}>
                     Fichier (PDF, PNG/JPEG/WEBP, audio, .txt ≤ 10 Mio)
                   </label>
                   <input
@@ -2063,7 +2443,7 @@ export default function App() {
                     onChange={(e) => setShareFile(e.target.files?.[0] ?? null)}
                   />
                   <button className="btn btn-primary" style={{ marginTop: 14 }}>
-                    <IconUpload size={16} /> Importer dans SmartNotify
+                    <IconUpload size={15} /> Importer dans SmartNotify
                   </button>
                 </form>
               </section>
@@ -2074,17 +2454,10 @@ export default function App() {
                =============================================================== */}
             {tab === 'settings' && (
               <section aria-label="Paramètres et sécurité">
-                <div className="greeting-block" data-animate="enter">
-                  <h2 className="greeting-title">Paramètres & Coffre-fort</h2>
-                  <p className="greeting-sub">
-                    Personnalisation IA opt-in, contacts VIP, double authentification MFA et droits sur vos données.
-                  </p>
-                </div>
-
                 {prefs && (
-                  <div className="card" data-animate="enter">
-                    <h3 className="card-title" style={{ marginBottom: 10 }}>Apprentissage personnalisé</h3>
-                    <label className="filter-check" style={{ width: '100%', borderRadius: 12 }}>
+                  <div className="panel" data-animate="enter">
+                    <h3 className="panel-title" style={{ marginBottom: 10 }}>Apprentissage personnalisé</h3>
+                    <label className="filter-check" style={{ width: '100%' }}>
                       <input
                         type="checkbox"
                         checked={prefs.training_opt_in}
@@ -2093,7 +2466,7 @@ export default function App() {
                           setPrefs(next);
                           void runSafe(async () => {
                             await api.request('/preferences', { method: 'PATCH', body: next });
-                            showToast('Préférence d’apprentissage enregistrée');
+                            showToast('Préférence enregistrée');
                             await loadTab('settings', true);
                           });
                         }}
@@ -2101,9 +2474,9 @@ export default function App() {
                       <span>Autoriser l’entraînement personnalisé opt-in sur mes corrections consenties</span>
                     </label>
                     {insights && (
-                      <div style={{ marginTop: 12 }}>
-                        <p className="muted" style={{ margin: '0 0 8px' }}>
-                          Modèle actif : <strong>{insights.active_version}</strong> · Statut : {insights.training_status} ({insights.eligible_feedback_count}/{insights.min_required_feedback})
+                      <div style={{ marginTop: 10 }}>
+                        <p className="muted mono" style={{ margin: '0 0 8px' }}>
+                          {insights.active_version} · {insights.training_status} ({insights.eligible_feedback_count}/{insights.min_required_feedback})
                         </p>
                         <div className="cluster">
                           <button
@@ -2112,7 +2485,7 @@ export default function App() {
                             onClick={() =>
                               void runSafe(async () => {
                                 await api.request('/classification/train', { method: 'POST' });
-                                showToast('Évaluation du candidat terminée');
+                                showToast('Évaluation terminée');
                                 await loadTab('settings', true);
                               })
                             }
@@ -2122,7 +2495,7 @@ export default function App() {
                           {insights.can_rollback && (
                             <button
                               type="button"
-                              className="btn btn-sm btn-rose"
+                              className="btn btn-sm btn-danger"
                               onClick={() =>
                                 void runSafe(async () => {
                                   await api.request('/classification/rollback', { method: 'POST' });
@@ -2140,16 +2513,16 @@ export default function App() {
                   </div>
                 )}
 
-                <div className="card" data-animate="enter">
-                  <h3 className="card-title" style={{ marginBottom: 10 }}>Contacts VIP</h3>
+                <div className="panel" data-animate="enter">
+                  <h3 className="panel-title" style={{ marginBottom: 10 }}>Contacts VIP</h3>
                   {vips.map((v) => (
-                    <div key={v.id} className="row" style={{ padding: '6px 0' }}>
+                    <div key={v.id} className="row" style={{ padding: '6px 0', borderBottom: '1px solid var(--border)' }}>
                       <span>
-                        <strong>{v.name}</strong> {v.address ? `(${v.address})` : ''}
+                        <strong>{v.name}</strong> {v.address ? <span className="text-xs mono">· {v.address}</span> : ''}
                       </span>
                       <button
                         type="button"
-                        className="btn btn-sm"
+                        className="btn btn-sm btn-ghost"
                         onClick={() =>
                           void runSafe(async () => {
                             await api.request(`/vip/contacts/${v.id}`, { method: 'DELETE' });
@@ -2199,10 +2572,27 @@ export default function App() {
                   </div>
                 </div>
 
-                <div className="card" data-animate="enter">
-                  <h3 className="card-title" style={{ marginBottom: 10 }}>
-                    Double authentification (MFA TOTP)
-                  </h3>
+                <div className="panel" data-animate="enter">
+                  <h3 className="panel-title" style={{ marginBottom: 10 }}>Confort & Accessibilité</h3>
+                  <label className="filter-check">
+                    <input
+                      type="checkbox"
+                      checked={reducedMotion}
+                      onChange={(e) => {
+                        setReducedMotion(e.target.checked);
+                        showToast(
+                          e.target.checked
+                            ? 'Animations réduites activées'
+                            : 'Animations réactivées',
+                        );
+                      }}
+                    />
+                    <span>Réduire les animations (transitions douces sans déplacement)</span>
+                  </label>
+                </div>
+
+                <div className="panel" data-animate="enter">
+                  <h3 className="panel-title" style={{ marginBottom: 10 }}>Double authentification (MFA TOTP)</h3>
                   <div className="cluster">
                     <button
                       type="button"
@@ -2215,7 +2605,7 @@ export default function App() {
                           );
                           setMfaSecret(res.secret);
                           setMfaRecovery(res.recovery_codes);
-                          showToast('Secret TOTP généré · validez un code à 6 chiffres');
+                          showToast('Secret TOTP généré');
                         })
                       }
                     >
@@ -2246,7 +2636,7 @@ export default function App() {
                     </button>
                     <button
                       type="button"
-                      className="btn btn-sm"
+                      className="btn btn-sm btn-ghost"
                       onClick={() =>
                         void runSafe(async () => {
                           await api.request('/auth/mfa/disable', {
@@ -2263,20 +2653,17 @@ export default function App() {
                     </button>
                   </div>
                   {mfaSecret && (
-                    <p className="muted" style={{ marginTop: 10 }}>
-                      Clé TOTP : <code>{mfaSecret}</code> · Secours :{' '}
-                      <code>{mfaRecovery.join(', ')}</code>
+                    <p className="muted mono" style={{ marginTop: 10 }}>
+                      Clé : {mfaSecret} · Secours : {mfaRecovery.join(', ')}
                     </p>
                   )}
                 </div>
 
-                <div className="card" data-animate="enter">
-                  <h3 className="card-title" style={{ marginBottom: 10 }}>
-                    Confidentialité, Rétention & Purge
-                  </h3>
+                <div className="panel" data-animate="enter">
+                  <h3 className="panel-title" style={{ marginBottom: 10 }}>Confidentialité, Rétention & Purge</h3>
                   {retention && (
-                    <p className="muted" style={{ marginTop: 0 }}>
-                      Rétention : brut {retention.raw_days} j · normalisé {retention.normalized_days} j · pièces jointes {retention.attachment_days} j.
+                    <p className="muted mono" style={{ marginTop: 0 }}>
+                      brut {retention.raw_days}j · normalisé {retention.normalized_days}j · pièces jointes {retention.attachment_days}j
                     </p>
                   )}
                   <div className="cluster" style={{ marginBottom: 12 }}>
@@ -2314,7 +2701,7 @@ export default function App() {
                     />
                     <button
                       type="button"
-                      className="btn btn-sm btn-rose"
+                      className="btn btn-sm btn-danger"
                       onClick={() =>
                         void runSafe(async () => {
                           await api.request('/privacy/purge', {
@@ -2337,42 +2724,46 @@ export default function App() {
         </main>
       </div>
 
-      {/* iPhone Mobile-First Bottom Tab Bar (5 core thumb-zone tabs) */}
+      {/* iPhone 5-Tab Bottom Bar (Safe Area & >= 44px touch targets) */}
       <nav className="bottom-nav" aria-label="Navigation mobile">
         <button
           type="button"
           className="bottom-nav-btn"
           aria-current={tab === 'home' ? 'page' : undefined}
-          onClick={() => setTab('home')}
+          onClick={() => switchTab('home')}
         >
-          <IconHome size={19} />
+          {tab === 'home' && <span className="bottom-nav-bar" data-flip-id="mobile-active-bar" aria-hidden="true" />}
+          <IconHome size={18} />
           <span>Accueil</span>
         </button>
         <button
           type="button"
           className="bottom-nav-btn"
           aria-current={tab === 'inbox' ? 'page' : undefined}
-          onClick={() => setTab('inbox')}
+          onClick={() => switchTab('inbox')}
         >
-          <IconInbox size={19} />
+          {tab === 'inbox' && <span className="bottom-nav-bar" data-flip-id="mobile-active-bar" aria-hidden="true" />}
+          <IconInbox size={18} />
           <span>Boîte</span>
         </button>
         <button
           type="button"
           className="bottom-nav-btn"
           aria-current={tab === 'drafts' ? 'page' : undefined}
-          onClick={() => setTab('drafts')}
+          onClick={() => switchTab('drafts')}
         >
-          <IconDraft size={19} />
+          {tab === 'drafts' && <span className="bottom-nav-bar" data-flip-id="mobile-active-bar" aria-hidden="true" />}
+          <IconDraft size={18} />
           <span>Brouillons</span>
         </button>
         <button
           type="button"
           className="bottom-nav-btn"
           aria-current={tab === 'reminders' ? 'page' : undefined}
-          onClick={() => setTab('reminders')}
+          onClick={() => switchTab('reminders')}
         >
-          <IconCalendar size={19} />
+          {tab === 'reminders' && <span className="bottom-nav-bar" data-flip-id="mobile-active-bar" aria-hidden="true" />}
+          <IconCalendar size={18} />
           <span>Tâches</span>
         </button>
         <button
@@ -2381,21 +2772,24 @@ export default function App() {
           aria-current={
             tab === 'sources' || tab === 'import' || tab === 'settings' ? 'page' : undefined
           }
-          onClick={() => setTab(tab === 'settings' ? 'sources' : 'settings')}
+          onClick={() => switchTab(tab === 'settings' ? 'sources' : 'settings')}
         >
-          <IconSettings size={19} />
-          <span>Coffre</span>
+          {(tab === 'sources' || tab === 'import' || tab === 'settings') && (
+            <span className="bottom-nav-bar" data-flip-id="mobile-active-bar" aria-hidden="true" />
+          )}
+          <IconSettings size={18} />
+          <span>Système</span>
         </button>
       </nav>
 
-      {/* Floating Overlays (90/10 Glass Rule) */}
+      {/* Floating Overlays */}
       <CommandPalette
         open={cmdOpen}
         onClose={() => setCmdOpen(false)}
         actions={commandActions}
         onQuickSearch={(q) => {
           setSearchQuery(q);
-          setTab('inbox');
+          switchTab('inbox');
         }}
       />
 

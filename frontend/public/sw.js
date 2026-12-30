@@ -2,20 +2,22 @@
 // NEVER caches /api/* responses, tokens, messages, drafts, or attachments.
 // NEVER triggers any message send.
 
-const SHELL_CACHE = 'smartnotify-shell-v2';
+const SHELL_CACHE = 'smartnotify-shell-v3';
 const SHELL_ASSETS = [
-  '/',
-  '/index.html',
   '/manifest.webmanifest',
   '/icon.svg',
   '/icon-180.png',
   '/icon-192.png',
   '/icon-512.png',
 ];
+const OFFLINE_FALLBACK = '/index.html';
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches.open(SHELL_CACHE).then((cache) => cache.addAll(SHELL_ASSETS)).then(() => self.skipWaiting())
+    caches
+      .open(SHELL_CACHE)
+      .then((cache) => cache.addAll([...SHELL_ASSETS, OFFLINE_FALLBACK]))
+      .then(() => self.skipWaiting())
   );
 });
 
@@ -38,7 +40,24 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Cache-first for static Vite assets (/assets/*) and known shell files.
+  // Navigation & root index requests use NETWORK-FIRST so new builds appear immediately,
+  // falling back to cached shell index.html only when offline.
+  if (event.request.mode === 'navigate' || url.pathname === '/' || url.pathname === '/index.html') {
+    event.respondWith(
+      fetch(event.request)
+        .then((response) => {
+          if (response && response.ok && response.type === 'basic') {
+            const copy = response.clone();
+            caches.open(SHELL_CACHE).then((cache) => cache.put(OFFLINE_FALLBACK, copy));
+          }
+          return response;
+        })
+        .catch(() => caches.match(OFFLINE_FALLBACK))
+    );
+    return;
+  }
+
+  // Cache-first ONLY for hashed Vite assets (/assets/*) and static icons/manifest.
   const isStaticAsset =
     url.pathname.startsWith('/assets/') || SHELL_ASSETS.includes(url.pathname);
 
@@ -56,13 +75,6 @@ self.addEventListener('fetch', (event) => {
       })
     );
     return;
-  }
-
-  // Navigation requests fall back to cached shell index.html when offline.
-  if (event.request.mode === 'navigate') {
-    event.respondWith(
-      fetch(event.request).catch(() => caches.match('/index.html'))
-    );
   }
 });
 
