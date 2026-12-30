@@ -26,6 +26,7 @@ build/
 .env.*
 !.env.example
 !backend/.env.example
+!backend/.env.production.example
 *client_secret*.json
 *credentials*.json
 *oauth*.json
