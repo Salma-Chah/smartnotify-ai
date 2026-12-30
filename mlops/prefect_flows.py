@@ -62,7 +62,7 @@ def task_monitor_drift(
     )
 
 
-@flow(name="smartnotify-training-pipeline")
+@flow(name="smartnotify-training-pipeline", validate_parameters=True)
 def smartnotify_training_flow(
     dataset_path: Path = DEFAULT_DATASET,
     tracking_uri: str = DEFAULT_TRACKING_URI,
@@ -77,7 +77,7 @@ def smartnotify_training_flow(
     }
 
 
-@flow(name="smartnotify-monitoring-pipeline")
+@flow(name="smartnotify-monitoring-pipeline", validate_parameters=True)
 def smartnotify_monitoring_flow(
     dataset_path: Path = DEFAULT_DATASET,
     sqlite_path: Path | None = None,
@@ -97,7 +97,19 @@ def main() -> int:
     )
     parser.add_argument("--simulate-drift", action="store_true")
     parser.add_argument("--tracking-uri", default=DEFAULT_TRACKING_URI)
+    parser.add_argument(
+        "--serve",
+        action="store_true",
+        help="Démarre un déploiement Prefect 3 via flow.serve() (Ctrl+C pour arrêter).",
+    )
     args = parser.parse_args()
+
+    if args.serve and _PREFECT_AVAILABLE:
+        smartnotify_monitoring_flow.serve(
+            name="smartnotify-monitoring-deployment",
+            interval=3600,
+        )
+        return 0
 
     if args.pipeline == "train":
         out = smartnotify_training_flow(tracking_uri=args.tracking_uri)

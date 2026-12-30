@@ -13,7 +13,6 @@ sys.path.insert(0, str(REPO_ROOT))
 sys.path.insert(0, str(REPO_ROOT / "backend"))
 
 from app.classification import normalize, signals
-
 from mlops.data_validation import DEFAULT_DATASET, validate_dataset
 
 

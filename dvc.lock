@@ -30,8 +30,8 @@ stages:
       size: 4398
     - path: mlops/train_and_register.py
       hash: md5
-      md5: 35ef0b98bdcd474f82170241fd9f703a
-      size: 13077
+      md5: c01ba5a7690debdf89e746835ee5e2c3
+      size: 14134
     params:
       params.yaml:
         logreg_c: 2.0
@@ -43,12 +43,12 @@ stages:
     outs:
     - path: mlops/artifacts/candidate_model.joblib
       hash: md5
-      md5: 302312700eae41ba39da0d7e4fb38b9c
+      md5: 8beba866a5eead998457b65f772a9739
       size: 339388
     - path: mlops/artifacts/training_metrics.json
       hash: md5
-      md5: e15f879cac06fc26aa9e37696b5ed8a2
-      size: 1718
+      md5: e5772980c144fcb370cd7a1cf53ea639
+      size: 2167
   monitor_drift:
     cmd: python -X utf8 mlops/drift_and_monitoring.py --simulate-drift
     deps:
@@ -58,13 +58,13 @@ stages:
       size: 19749
     - path: mlops/drift_and_monitoring.py
       hash: md5
-      md5: 2f335be1e9ac04b562e6788645fbdde0
-      size: 9760
+      md5: 65b78a91fb93ccd3cd2370bc2df3bfe8
+      size: 10263
     params:
       params.yaml:
         drift_psi_threshold: 0.2
     outs:
     - path: mlops/artifacts/drift_report.json
       hash: md5
-      md5: d2703000b47c5bcf09e9d2a059eb736b
-      size: 668
+      md5: 649b42f515510beb9b71e3b6a849bcf3
+      size: 1403

@@ -10,10 +10,12 @@ from pathlib import Path
 
 import joblib
 import mlflow
+import mlflow.sklearn
 import numpy as np
 import pandas as pd
 import yaml
 from mlflow.exceptions import MlflowException
+from mlflow.models import infer_signature
 from mlflow.tracking import MlflowClient
 from sklearn.dummy import DummyClassifier
 from sklearn.feature_extraction.text import TfidfVectorizer
@@ -28,7 +30,6 @@ sys.path.insert(0, str(REPO_ROOT / "backend"))
 
 from app.classification import features as build_features
 from app.classification import normalize
-
 from mlops.data_validation import DEFAULT_DATASET, validate_dataset
 
 DEFAULT_PARAMS = REPO_ROOT / "params.yaml"
@@ -238,6 +239,22 @@ def run_training(
     model_file = artifacts_dir / "candidate_model.joblib"
     joblib.dump(candidate, model_file)
 
+    model_signature = {
+        "inputs": [{"name": "features_text", "type": "string"}],
+        "outputs": [
+            {
+                "name": "priority",
+                "type": "string",
+                "allowed_values": list(LABELS),
+            }
+        ],
+    }
+    signature_path = artifacts_dir / "model_signature.json"
+    signature_path.write_text(
+        json.dumps(model_signature, ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
+    )
+
     report = {
         "timestamp_utc": datetime.now(UTC).isoformat(),
         "dataset_sha256": validation_summary["dataset_sha256"],
@@ -279,6 +296,17 @@ def run_training(
             round(cand_val_metrics["macro_f1"] - base_val_metrics["macro_f1"], 4),
         )
         mlflow.log_artifact(str(model_file), artifact_path="model")
+        mlflow.log_artifact(str(signature_path), artifact_path="model")
+        native_sig = infer_signature(
+            val_df[["features_text"]].head(5),
+            val_pred[:5],
+        )
+        mlflow.sklearn.log_model(
+            candidate,
+            name="sklearn_model",
+            signature=native_sig,
+            serialization_format=mlflow.sklearn.SERIALIZATION_FORMAT_CLOUDPICKLE,
+        )
 
         report_path = artifacts_dir / "training_metrics.json"
         report_path.write_text(
@@ -316,9 +344,11 @@ def run_training(
         promotion_info = promote_model(client, model_name, str(mv.version))
 
     report["candidate"]["run_id"] = cand_run_id
+    report["candidate"]["signature"] = model_signature
     report["registry"] = {
         "model_name": model_name,
         "registered_version": str(mv.version),
+        "champion_uri": f"models:/{model_name}@champion",
         "eligible_for_promotion": eligible,
         "promotion": promotion_info,
     }

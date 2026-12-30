@@ -52,3 +52,11 @@ Pour un lancement automatisé, le processus accepte `SMARTNOTIFY_TELEGRAM_BOT_TO
 | Application mobile | Non développée |
 
 Le [guide des connecteurs](docs/CONNECTEURS.md) décrit la configuration, les permissions et les essais reproductibles. Voir également `docs/ENVIRONNEMENT_VERIFIE.md`, `docs/SECURITY_SCOPE.md`, `docs/PROJECT_CONTEXT.md`, et `backend/requirements.txt`.
+
+## Alignement Outils & MLOps
+
+SmartNotify AI implémente l'ensemble de la chaîne MLOps, observabilité et microservices attendue pour le projet (Python, Pandas, scikit-learn, Poetry, pytest, Pandera, MLflow Tracking & Model Registry, DVC, FastAPI + SQLite + clé API, Docker Compose, GitHub Actions, Evidently + PSI/TVD, Prometheus & Grafana, Prefect 3, Kubernetes/kind/Terraform et Feast) :
+
+![Outils utilisés dans notre projet](docs/assets/outils-utilises.jpg)
+
+Consulter la matrice complète de traçabilité, les commandes de vérification et le guide de démonstration dans [docs/OUTILS_ET_CONFORMITE.md](docs/OUTILS_ET_CONFORMITE.md) (ainsi que la vue d'ensemble dans [docs/SMARTNOTIFY_PROJECT_OVERVIEW.md](docs/SMARTNOTIFY_PROJECT_OVERVIEW.md)).

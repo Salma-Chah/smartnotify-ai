@@ -13,15 +13,14 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+from app.config import Settings
+from app.db import HistoryDatabase, upgrade_database
+from app.main import create_app
 from mlops.data_validation import validate_dataset
 from mlops.drift_and_monitoring import run_drift_monitoring
 from mlops.feast.materialize_features import build_feature_table
 from mlops.prefect_flows import smartnotify_monitoring_flow
 from mlops.train_and_register import rollback_model, run_training
-
-from app.config import Settings
-from app.db import HistoryDatabase, upgrade_database
-from app.main import create_app
 
 
 def _make_client(tmp_path: Path, api_key: str = "test-mlops-api-key-123456") -> tuple[TestClient, HistoryDatabase]:
@@ -135,6 +134,22 @@ def test_pandera_validation_and_mlflow_train_promote_rollback(tmp_path: Path):
     assert rb["demoted_version"] == "2"
     assert str(client.get_model_version_by_alias(res2["registry"]["model_name"], "champion").version) == "1"
 
+    # Hot-reload FastAPI après rollback -> la version active passe à mlflow-v1@champion
+    api_client, db = _make_client(tmp_path)
+    try:
+        headers = {"X-API-Key": "test-mlops-api-key-123456"}
+        r_reload = api_client.post(
+            "/api/v1/ml/reload",
+            headers=headers,
+            json={"tracking_uri": tracking_uri},
+        )
+        assert r_reload.status_code == 200
+        reloaded = r_reload.json()
+        assert reloaded["model_version"] == "mlflow-v1@champion"
+        assert reloaded["artifact_uri"] == "models:/smartnotify-priority-classifier@champion"
+    finally:
+        db.engine.dispose()
+
 
 def test_drift_simulation_prefect_flow_and_feast_features(tmp_path: Path):
     drift = run_drift_monitoring(
@@ -143,8 +158,11 @@ def test_drift_simulation_prefect_flow_and_feast_features(tmp_path: Path):
     )
     assert drift["mode"] == "simulated_drift"
     assert drift["drift_detected"] is True
+    assert drift["evidently_available"] is True
+    assert isinstance(drift["evidently_tests"], list)
     assert drift["delayed_ground_truth_evaluation"]["labeled_count"] == 12
     assert (tmp_path / "drift_artifacts" / "drift_report.json").exists()
+    assert (tmp_path / "drift_artifacts" / "evidently_drift_report.html").exists()
 
     flow_out = smartnotify_monitoring_flow(simulate_drift=True)
     assert flow_out["drift_report"]["drift_detected"] is True

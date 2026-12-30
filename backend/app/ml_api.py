@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
-import hmac
+import os
+import secrets
 from time import perf_counter
 from typing import Literal
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, Security
+from fastapi.security import APIKeyHeader
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import desc, func, select
 from sqlalchemy.exc import SQLAlchemyError
@@ -156,6 +158,8 @@ METRICS = _MetricsState()
 
 ml_router = APIRouter(prefix="/api/v1/ml", tags=["ml"])
 metrics_router = APIRouter(tags=["monitoring"])
+API_KEY_HEADER = APIKeyHeader(name="X-API-Key", auto_error=False)
+_RUNTIME_MODEL_STATE: dict[str, str] = {}
 
 
 class MlPredictRequest(BaseModel):
@@ -200,7 +204,7 @@ class MlFeedbackResponse(BaseModel):
 
 
 def _require_ml_api_key(
-    request: Request, x_api_key: str | None = Header(default=None)
+    request: Request, x_api_key: str | None = Security(API_KEY_HEADER)
 ) -> None:
     expected = getattr(request.app.state, "api_key", None)
     if not expected:
@@ -208,16 +212,49 @@ def _require_ml_api_key(
             status_code=503,
             detail="Configurer SMARTNOTIFY_API_KEY pour activer l'API ML.",
         )
-    if not x_api_key or not hmac.compare_digest(x_api_key.encode(), expected.encode()):
+    if not x_api_key or not secrets.compare_digest(x_api_key, expected):
         raise HTTPException(status_code=401, detail="Clé API absente ou incorrecte.")
     db: HistoryDatabase | None = getattr(request.app.state, "history_database", None)
     if db is not None:
         consume_rate(db, f"ml_api:{expected}", limit=120, period=60)
 
 
-def _active_model_version() -> tuple[str, str]:
+def _resolve_mlflow_champion(tracking_uri: str | None = None) -> tuple[str, str] | None:
+    uri = tracking_uri or os.getenv("MLFLOW_TRACKING_URI", "").strip()
+    if not uri:
+        return None
+    model_name = os.getenv("SMARTNOTIFY_MLFLOW_MODEL_NAME", "smartnotify-priority-classifier")
+    try:
+        from mlflow.exceptions import MlflowException
+        from mlflow.tracking import MlflowClient
+    except ImportError:
+        return None
+    try:
+        client = MlflowClient(tracking_uri=uri)
+        mv = client.get_model_version_by_alias(model_name, "champion")
+        return (model_name, f"mlflow-v{mv.version}@champion")
+    except (MlflowException, OSError, RuntimeError, ValueError):
+        return None
+
+
+def reload_active_model(tracking_uri: str | None = None) -> tuple[str, str]:
+    """Vide le cache mémoire du classifieur et recharge la version active (alias MLflow @champion si configuré)."""
+    local_classifier.cache_clear()
     clf = local_classifier()
-    return ("smartnotify-priority-classifier", clf.version)
+    resolved = _resolve_mlflow_champion(tracking_uri)
+    if resolved is not None:
+        model_name, model_version = resolved
+    else:
+        model_name, model_version = ("smartnotify-priority-classifier", clf.version)
+    _RUNTIME_MODEL_STATE["model_name"] = model_name
+    _RUNTIME_MODEL_STATE["model_version"] = model_version
+    return (model_name, model_version)
+
+
+def _active_model_version() -> tuple[str, str]:
+    if "model_name" in _RUNTIME_MODEL_STATE and "model_version" in _RUNTIME_MODEL_STATE:
+        return (_RUNTIME_MODEL_STATE["model_name"], _RUNTIME_MODEL_STATE["model_version"])
+    return reload_active_model()
 
 
 @ml_router.post(
@@ -384,6 +421,25 @@ def list_predictions(request: Request, limit: int = 50) -> dict:
             }
             for r in rows
         ],
+    }
+
+
+class MlReloadRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    tracking_uri: str | None = Field(default=None, max_length=500)
+
+
+@ml_router.post("/reload", dependencies=[Depends(_require_ml_api_key)])
+def reload_model_endpoint(payload: MlReloadRequest | None = None) -> dict[str, str]:
+    """Recharge le classifieur en mémoire et résout l'alias MLflow @champion (hot-reload / rollback)."""
+    uri = payload.tracking_uri if payload is not None else None
+    model_name, model_version = reload_active_model(tracking_uri=uri)
+    return {
+        "status": "reloaded",
+        "model_name": model_name,
+        "model_version": model_version,
+        "artifact_uri": f"models:/{model_name}@champion",
     }
 
 

@@ -17,24 +17,15 @@ sys.path.insert(0, str(REPO_ROOT))
 sys.path.insert(0, str(REPO_ROOT / "backend"))
 
 from app.classification import ClassifierInput, local_classifier
-
 from mlops.data_validation import DEFAULT_DATASET, validate_dataset
 
 try:
-    from evidently import Report as EvidentlyReport  # type: ignore[import-not-found]
+    from evidently import DataDefinition, Dataset, Report  # type: ignore[import-not-found]
     from evidently.presets import DataDriftPreset  # type: ignore[import-not-found]
 
-    _EVIDENTLY_API = "v07"
+    _EVIDENTLY_AVAILABLE = True
 except ImportError:
-    try:
-        from evidently.metric_preset import DataDriftPreset  # type: ignore[import-not-found]
-        from evidently.report import Report as EvidentlyReport  # type: ignore[import-not-found]
-
-        _EVIDENTLY_API = "v04"
-    except ImportError:
-        _EVIDENTLY_API = None
-
-_EVIDENTLY_AVAILABLE = _EVIDENTLY_API is not None
+    _EVIDENTLY_AVAILABLE = False
 
 
 def compute_psi(reference: np.ndarray, current: np.ndarray, bins: int = 5) -> float:
@@ -163,6 +154,7 @@ def run_drift_monitoring(
         {
             "source": ref_raw["source"],
             "language": ref_raw["language"],
+            "text": ref_raw["text"],
             "text_length": ref_raw["text"].str.len().astype(int),
             "predicted_priority": ref_raw["priority"],
         }
@@ -203,17 +195,32 @@ def run_drift_monitoring(
 
     artifacts_dir.mkdir(parents=True, exist_ok=True)
     evidently_html: str | None = None
+    evidently_tests: list[dict[str, str]] = []
     if _EVIDENTLY_AVAILABLE:
+        has_text = "text" in cur_df.columns and "text" in ref_df.columns
         cols = ["source", "language", "text_length", "predicted_priority"]
-        ev_report = EvidentlyReport(metrics=[DataDriftPreset()])
+        if has_text:
+            cols.append("text")
+        data_def = DataDefinition(
+            categorical_columns=["source", "language", "predicted_priority"],
+            numerical_columns=["text_length"],
+            text_columns=["text"] if has_text else [],
+        )
+        ref_ds = Dataset.from_pandas(ref_df[cols], data_definition=data_def)
+        cur_ds = Dataset.from_pandas(cur_df[cols], data_definition=data_def)
+        ev_report = Report(metrics=[DataDriftPreset()], include_tests=True)
+        snapshot = ev_report.run(cur_ds, ref_ds)
         html_path = artifacts_dir / "evidently_drift_report.html"
-        if _EVIDENTLY_API == "v07":
-            snapshot = ev_report.run(cur_df[cols], ref_df[cols])
-            snapshot.save_html(str(html_path))
-        else:
-            ev_report.run(reference_data=ref_df[cols], current_data=cur_df[cols])
-            ev_report.save_html(str(html_path))
+        snapshot.save_html(str(html_path))
         evidently_html = str(html_path)
+        snap_dict = snapshot.dict() if hasattr(snapshot, "dict") else {}
+        for test_item in snap_dict.get("tests", []):
+            evidently_tests.append(
+                {
+                    "name": str(test_item.get("name", "drift_test")),
+                    "status": str(test_item.get("status", "UNKNOWN")),
+                }
+            )
 
     delayed_eval = evaluate_delayed_ground_truth(cur_df)
     summary = {
@@ -237,6 +244,7 @@ def run_drift_monitoring(
         "delayed_ground_truth_evaluation": delayed_eval,
         "evidently_available": _EVIDENTLY_AVAILABLE,
         "evidently_html_report": evidently_html,
+        "evidently_tests": evidently_tests,
     }
     report_path = artifacts_dir / "drift_report.json"
     report_path.write_text(
