@@ -62,7 +62,7 @@ jobs:
         with:
           python-version: '3.12'
       - name: Install backend & MLOps dependencies
-        run: python -m pip install -r backend/requirements-dev.txt "pandas>=2.2,<3" pandera prometheus-client mlflow-skinny
+        run: python -m pip install -r backend/requirements-dev.txt "pandas>=2.2,<3" pandera prometheus-client mlflow-skinny evidently
       - name: Validate dataset schema with Pandera
         run: python -X utf8 mlops/data_validation.py
       - name: Train/Val/Test + Baseline vs Model + MLflow Registry
