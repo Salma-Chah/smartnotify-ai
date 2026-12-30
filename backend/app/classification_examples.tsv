@@ -1,0 +1,168 @@
+split	language	priority	source	text
+train	fr	P1	gmail	Incident de production. Le paiement est bloqué. Merci d'intervenir immédiatement et de confirmer le rétablissement.
+train	fr	P1	telegram	Rappelle-moi d'urgence. La réunion débute dans quinze minutes et le client attend notre décision.
+train	fr	P1	gmail	Dernier rappel avant clôture. Merci de signer et de renvoyer le dossier avant 17 h aujourd'hui.
+train	fr	P1	manual	Fuite d'eau dans la salle des serveurs. Appelle la maintenance tout de suite.
+train	fr	P1	telegram	Le jury attend ta confirmation aujourd'hui. Sans réponse avant midi, l'inscription sera annulée.
+train	fr	P1	gmail	Action requise maintenant. Vérifie et bloque le virement suspect dès réception de ce message.
+train	fr	P1	gmail	Le vol est annulé. Confirme la solution de remplacement avant la fermeture du guichet ce soir.
+train	fr	P2	telegram	Peux-tu préparer les documents pour la réunion de jeudi et me dire quand ils seront prêts ?
+train	fr	P2	gmail	Voici le compte rendu. Merci d'ajouter tes commentaires avant notre prochain point.
+train	fr	P2	manual	Prévoir une réunion avec le fournisseur la semaine prochaine. Vérifier les disponibilités de l'équipe.
+train	fr	P2	gmail	Pour finaliser le devis, j'ai besoin de la référence et du nombre d'unités. Réponds quand tu les auras.
+train	fr	P2	telegram	Serais-tu disponible mardi pour discuter du projet ? Propose-moi deux créneaux.
+train	fr	P2	gmail	Ton entretien est prévu pour mercredi prochain. Merci de confirmer ta disponibilité cette semaine.
+train	fr	P2	manual	Relire la présentation et envoyer les corrections à Nora d'ici vendredi prochain.
+train	fr	P3	gmail	Notre newsletter mensuelle rassemble les dernières nouveautés. Bonne lecture !
+train	fr	P3	telegram	Pour information, le site a changé de couleur. Aucune action requise.
+train	fr	P3	gmail	Offres du week-end. Découvrez une sélection de produits en promotion.
+train	fr	P3	manual	Archive personnelle. L'achat est déjà réglé et le reçu est conservé ici.
+train	fr	P3	gmail	Votre relevé est disponible. Ce message est envoyé à titre informatif.
+train	fr	P3	telegram	Merci pour l'aide de ce matin. Tout est bon, à bientôt !
+train	fr	P3	gmail	Digest des publications publiques de la semaine. Consultez les articles qui vous intéressent.
+train	en	P1	gmail	Production outage. The login service is down. Please restore access immediately and confirm.
+train	en	P1	telegram	Urgent: call the venue now. The interview starts in ten minutes and the room is locked.
+train	en	P1	gmail	Final deadline this afternoon. Submit the signed contract by 4 pm today to keep the offer.
+train	en	P1	manual	The server is overheating. Shut it down now and notify on-call support.
+train	en	P1	telegram	The application will be cancelled unless you reply before noon today. Please confirm now.
+train	en	P1	gmail	Immediate action needed: a suspicious wire transfer is pending. Contact finance right away.
+train	en	P1	gmail	Your shipment is held at the border. Upload the required certificate today before the office closes.
+train	en	P2	telegram	Could you review the draft report before our meeting next week and share your comments?
+train	en	P2	gmail	Please confirm your availability for Thursday's planning call. You can reply later this week.
+train	en	P2	manual	Schedule a project review next week and ask the design team for two possible times.
+train	en	P2	gmail	To prepare your quote, please send the part number and quantity once you have them.
+train	en	P2	telegram	Can you book a room for the training session on Wednesday? A small room is fine.
+train	en	P2	gmail	Your interview is scheduled for next Friday. Please confirm which time works best for you.
+train	en	P2	manual	Check the updated agenda and send the team any changes by next Monday.
+train	en	P3	gmail	Monthly newsletter: project news, useful links and community stories. Enjoy the issue.
+train	en	P3	telegram	FYI, I picked up the package. Everything is fine and there's nothing to do.
+train	en	P3	gmail	Weekend promotions. Browse the latest sale and find popular offers.
+train	en	P3	manual	Archive copy of a paid invoice. No further action is needed.
+train	en	P3	gmail	Your order has been delivered. This message is for your records only.
+train	en	P3	telegram	Thanks for stopping by earlier. Great to see you, have a good weekend.
+train	en	P3	gmail	Weekly digest of public articles and events. Read more whenever you have time.
+train	ar	P1	gmail	عطل في النظام يمنع تسجيل الدخول. يرجى التدخل فورا وإبلاغنا عند عودة الخدمة.
+train	ar	P1	telegram	عاجل اتصل بي الآن. تبدأ المقابلة خلال عشر دقائق والقاعة مغلقة.
+train	ar	P1	gmail	آخر موعد اليوم قبل الساعة الرابعة. يرجى إرسال العقد الموقع حتى لا يفوت العرض.
+train	ar	P1	manual	ارتفاع حرارة الخادم. يجب إيقاف الجهاز فورا والاتصال بفريق الصيانة.
+train	ar	P1	telegram	سيتم إلغاء التسجيل إن لم تؤكد حضورك قبل الظهر اليوم. أرسل الرد الآن.
+train	ar	P1	gmail	هناك تحويل مالي مشبوه قيد المعالجة. تواصل مع المحاسبة فوراً لإيقافه.
+train	ar	P1	gmail	الشحنة متوقفة في الجمارك. يرجى إرسال الوثيقة قبل نهاية اليوم لتفادي الإلغاء.
+train	ar	P2	telegram	هل يمكنك إعداد العرض للاجتماع الأسبوع القادم وإرسال ملاحظاتك؟
+train	ar	P2	gmail	يرجى تأكيد توفرك لاجتماع الخميس. يمكنك الرد خلال هذا الأسبوع.
+train	ar	P2	manual	تنظيم اجتماع لمراجعة المشروع الأسبوع المقبل وسؤال الفريق عن موعد مناسب.
+train	ar	P2	gmail	لإعداد عرض السعر نحتاج إلى رقم القطعة والكمية. أرسل التفاصيل عندما تتوفر.
+train	ar	P2	telegram	هل يمكنك حجز قاعة صغيرة للتدريب يوم الأربعاء؟
+train	ar	P2	gmail	تم تحديد موعد المقابلة للأسبوع القادم. يرجى اقتراح وقت مناسب.
+train	ar	P2	manual	راجع جدول الأعمال وأرسل التعديلات للفريق قبل اجتماع الاثنين المقبل.
+train	ar	P3	gmail	النشرة الشهرية تتضمن أخبار المشروع وروابط مفيدة. قراءة ممتعة.
+train	ar	P3	telegram	للعلم استلمت الطرد وكل شيء بخير. لا يلزم اتخاذ أي إجراء.
+train	ar	P3	gmail	عروض نهاية الأسبوع. تصفح التخفيضات والمنتجات الجديدة.
+train	ar	P3	manual	نسخة للأرشيف من فاتورة تم دفعها ولا يوجد أي إجراء مطلوب.
+train	ar	P3	gmail	تم تسليم طلبك. هذه الرسالة للمعلومات فقط.
+train	ar	P3	telegram	شكرا على الزيارة صباح اليوم. أتمنى لك نهاية أسبوع سعيدة.
+train	ar	P3	gmail	ملخص أسبوعي للمقالات والأخبار العامة. يمكنك القراءة عند توفر الوقت.
+validation	fr	P1	telegram	Le délai expire à midi aujourd'hui. Envoie la pièce manquante tout de suite pour éviter le rejet.
+validation	fr	P1	gmail	Urgent. Des accès inconnus ont été détectés. Contacte immédiatement l'équipe de sécurité.
+validation	fr	P2	telegram	Choisis un créneau pour la répétition de la semaine prochaine, puis confirme-moi ton choix.
+validation	fr	P2	gmail	Peux-tu vérifier les chiffres du budget provisoire pour notre réunion de vendredi prochain ?
+validation	fr	P3	gmail	Lettre d'information de la bibliothèque. Retrouvez nos nouvelles recommandations de lecture.
+validation	fr	P3	manual	Pour le classement, j'ajoute une copie du justificatif. Le remboursement est effectué.
+validation	en	P1	telegram	The alarm went off. Please call the building manager immediately.
+validation	en	P1	gmail	A response is due by 3 pm today. Submit the missing form before the portal closes.
+validation	en	P2	telegram	Would you help organize next week's workshop? Please propose a date by next Tuesday.
+validation	en	P2	gmail	Please review the supplier shortlist ahead of next month's planning discussion.
+validation	en	P3	gmail	New releases in this month's catalogue. Read the highlights and browse the collection.
+validation	en	P3	manual	Archived confirmation for the order already completed. A receipt is available for your records.
+validation	ar	P1	telegram	عاجل توقف اتصال المركز. اتصل بالدعم الفني فوراً لإعادة الخدمة.
+validation	ar	P1	gmail	ينتهي التسجيل اليوم قبل الساعة الخامسة. يرجى إكمال الملف الآن.
+validation	ar	P2	telegram	أرسل اقتراحاتك للورشة القادمة حتى نراجعها في اجتماع الأسبوع المقبل.
+validation	ar	P2	gmail	يرجى مراجعة قائمة الموردين خلال الأسبوع المقبل وإبلاغنا بالتعديلات.
+validation	ar	P3	gmail	مجموعة من العروض الجديدة في النشرة الأسبوعية للمتجر.
+validation	ar	P3	manual	تم دفع المبلغ وهذه نسخة من الإيصال للحفظ في الأرشيف.
+test	fr	P1	gmail	Le client ferme le dossier à 18 h aujourd'hui. Valide le devis dans l'heure pour conserver la commande.
+test	fr	P1	telegram	Le transporteur part dans cinq minutes. Appelle-moi immédiatement pour autoriser la remise.
+test	fr	P2	telegram	Est-ce que tu pourrais vérifier la liste des participants avant la réunion de la semaine prochaine ?
+test	fr	P2	gmail	Merci de nous indiquer la date qui te convient pour la séance prévue le mois prochain.
+test	fr	P3	gmail	Le bulletin trimestriel présente les nouvelles offres et plusieurs articles de la communauté.
+test	fr	P3	telegram	Petite info, le colis a bien été réceptionné. Merci et bonne journée.
+test	en	P1	gmail	The deadline is 5 pm today. Approve the invoice now or the order will be cancelled.
+test	en	P1	telegram	Water has reached the equipment. Call maintenance immediately to prevent damage.
+test	en	P2	telegram	Could you send the updated participant list for our planning session next month?
+test	en	P2	gmail	Please choose one of the proposed times for the project review next Wednesday.
+test	en	P3	gmail	Your quarterly digest is ready with community updates, news and interesting articles.
+test	en	P3	telegram	For your information, the room was cleaned and the keys are back at reception.
+test	ar	P1	gmail	تنتهي مهلة دفع الرسوم اليوم عند الساعة الخامسة. يرجى الدفع الآن لتجنب الإلغاء.
+test	ar	P1	telegram	تسرب الماء قرب الأجهزة. اتصل بالصيانة فوراً قبل تلف المعدات.
+test	ar	P2	telegram	هل يمكنك إرسال قائمة المشاركين للتحضير لورشة الأسبوع القادم؟
+test	ar	P2	gmail	يرجى اختيار موعد لمراجعة المشروع يوم الأربعاء من الأسبوع المقبل.
+test	ar	P3	gmail	أحدث العروض والمنتجات في النشرة الجديدة لهذا الشهر.
+test	ar	P3	telegram	للعلم تمت إعادة المفاتيح إلى مكتب الاستقبال. شكرا لك.
+test	fr	review	telegram	Tu peux me dire ?
+test	en	review	telegram	Can you check this?
+test	ar	review	telegram	هل هذا صحيح؟
+train	dar	P1	whatsapp_business	Salam khouya urgent 3afak sift liya rapport PFE qbel 17h lyoum bach maytlghach dossier.
+train	dar	P1	whatsapp_business	Daba daba c est urgent le serveur est bloque appelle le support immediatement pour debloquer.
+train	dar	P1	gmail	Salam 3afak akher ajal lyoum m3a 16h bach tconfirmi l entretien technique dial stage PFE.
+train	dar	P2	whatsapp_business	Salam wach nta disponible nhar tnin prochain bach nhedro 3la projet PFE w planning dial la semaine ?
+train	dar	P2	telegram	3afak choufi les slides dial presentation w reddi 3liya qbel l jem3a jaya.
+train	dar	P2	gmail	Merci pour ta candidature de stage PFE, peux tu nous proposer deux creneaux pour l entretien la semaine prochaine ?
+train	dar	P3	gmail	Offre speciale promo reduction moins 40 pourcent cette semaine sur toute la boutique en ligne.
+train	dar	P3	whatsapp_business	Choukran bzaf 3la l aide dial sbah kolchi mzyan lah yhfdek aucune action necessaire.
+train	dar	P3	gmail	Newsletter mensuelle des actualites tech et offres promotionnelles pour information uniquement.
+validation	dar	P1	whatsapp_business	Urgent 3afak le client attend la confirmation avant midi aujourd hui sinon la commande est annulee.
+validation	dar	P2	whatsapp_business	Salam wach tqder tverifier la liste des taches pour la reunion de jeudi prochain ?
+validation	dar	P3	whatsapp_business	Bslama choukran bzaf pour l information tout est regle bonne journee.
+test	dar	P1	whatsapp_business	Salam urgent 3afak khassna nvalider le dossier PFE avant 18h lyoum pour ne pas perdre la soutenance.
+test	dar	P2	whatsapp_business	Salam wach nta libre mardi prochain bach ndiro un point sur le rapport et les corrections ?
+test	dar	P3	whatsapp_business	Choukran 3la l info le colis est bien arrive tout est bon aucune action requise.
+test	dar	review	whatsapp_business	Wach mzyan ?
+
+train	fr	P1	gmail	Urgent : la facture PDF en pièce jointe arrive à échéance ce soir à 18 h. Merci de valider le paiement immédiatement.
+train	fr	P1	whatsapp_business	Bonjour, le client exige le contrat signé en pièce jointe avant midi aujourd'hui sinon la commande est annulée.
+train	fr	P1	telegram	Alerte soutenance PFE : le jury a avancé ton passage à 14 h aujourd'hui en salle B12, confirme tout de suite.
+train	fr	P2	gmail	Ci-joint le dossier de candidature en PDF. Peux-tu le relire et me faire un retour d'ici jeudi prochain ?
+train	fr	P2	whatsapp_business	Bonjour, nous avons bien reçu votre devis. Pouvez-vous proposer deux créneaux la semaine prochaine pour en discuter ?
+train	fr	P2	manual	Préparer le rapport d'avancement avec les graphiques en pièce jointe pour la réunion de mardi prochain.
+train	fr	P3	gmail	Facture déjà réglée : vous trouverez votre reçu PDF ci-joint à titre informatif. Aucune action requise.
+train	fr	P3	whatsapp_business	Merci pour votre commande, votre colis a été expédié. Ce message est envoyé pour information uniquement.
+train	en	P1	gmail	Urgent: please sign and return the attached PDF offer letter before 5 pm today to secure your internship slot.
+train	en	P1	whatsapp_business	Immediate action required: the delivery truck is waiting at the gate, please confirm unloading authorization right now.
+train	en	P1	telegram	Emergency server alert: database disk is 99 percent full, please free space immediately and confirm.
+train	en	P2	gmail	Attached is the draft specification PDF. Could you review section three and share your comments before Friday?
+train	en	P2	whatsapp_business	Hi, would you be available next Wednesday afternoon to discuss the project timeline and deliverables?
+train	en	P2	manual	Update the client presentation slides and attach the updated budget sheet before next week's review.
+train	en	P3	gmail	Receipt attached for your records. Your monthly subscription was paid automatically and no action is needed.
+train	en	P3	whatsapp_business	Seasonal catalog attached! Browse our latest offers whenever you have a moment.
+train	ar	P1	gmail	عاجل جدا: يرجى توقيع العقد المرفق في ملف PDF وإرساله قبل الساعة الخامسة مساء اليوم وإلا سيتم إلغاء العرض.
+train	ar	P1	whatsapp_business	تنبيه عاجل: العميل ينتظر تأكيد الطلب الآن قبل إغلاق المستودع، يرجى الرد فورا.
+train	ar	P2	gmail	تجدون مرفقا مسودة التقرير بصيغة PDF. يرجى مراجعتها وإرسال ملاحظاتكم قبل اجتماع الأسبوع المقبل.
+train	ar	P2	whatsapp_business	مرحبا، هل يمكنك تأكيد موعد اللقاء يوم الخميس القادم لمناقشة تفاصيل المشروع؟
+train	ar	P3	gmail	تم دفع الفاتورة بنجاح وتجدون الإيصال المرفق للعلم فقط، لا يلزم أي إجراء إضافي.
+train	ar	P3	whatsapp_business	نشرة العروض الأسبوعية مرفقة للعلم فقط، تصفح التخفيضات الجديدة في أي وقت.
+train	dar	P1	whatsapp_business	3afak urgent bzaf, l'prof bgha le rapport PDF f piece jointe qbel 17h lyoum darori.
+train	dar	P1	telegram	Salam khoya urgent, l'entretien t'qaddam l'14h lyoum, confirmi daba 3afak.
+train	dar	P2	whatsapp_business	Salam, sifet lik le fichier PDF dyal projet, wach tqder tchoufou o tjawbni qbel l'khmis jay?
+train	dar	P2	telegram	Wach nqdro ndiro reunion nhar tlat jay bach nwajdo presentation dyal PFE?
+train	dar	P3	whatsapp_business	Chokran bzaf 3la l'mosa3ada dyal sba7, kolchi mzyan ma kayn ma tdir.
+train	dar	P3	gmail	Promo dyal l'weekend, chouf les offres jdad li kaynin f l'catalogue, ghir lil ma3lomat.
+validation	fr	P1	whatsapp_business	Urgent : merci d'envoyer l'attestation PDF en pièce jointe avant 16 h aujourd'hui pour valider le dossier.
+validation	fr	P2	gmail	Voici le compte rendu en pièce jointe, peux-tu vérifier les chiffres avant la réunion de la semaine prochaine ?
+validation	fr	P3	whatsapp_business	Votre reçu PDF est disponible ci-joint à titre informatif, aucune action n'est attendue.
+validation	en	P1	whatsapp_business	Urgent deadline today at 3 pm: please send the signed PDF form immediately to avoid cancellation.
+validation	en	P2	gmail	Please review the attached project plan and let me know your availability for a call next week.
+validation	en	P3	gmail	Your paid invoice PDF is attached for your records only, nothing to do.
+validation	ar	P1	whatsapp_business	عاجل: يرجى إرسال الملف المرفق موقعا قبل الرابعة مساء اليوم لتجنب إلغاء التسجيل.
+validation	dar	P1	whatsapp_business	Urgent khoya, bghina le dossier PDF m'signi qbel midi lyoum darori.
+validation	dar	P2	telegram	Salam, 3afak chouf le rapport li sifet lik f piece jointe o gol lia rayek had simana.
+validation	dar	P3	whatsapp_business	Ghir bach n3almek l'commande wslat, ma kayn hta chi haja tdirha.
+test	fr	P1	whatsapp_business	Urgent : le dossier PDF signé doit être renvoyé avant 17 h aujourd'hui sinon la demande sera refusée.
+test	fr	P2	gmail	Tu trouveras le rapport en pièce jointe, merci de me faire un retour avant notre réunion de jeudi prochain.
+test	fr	P3	whatsapp_business	Voici votre facture acquittée en pièce jointe pour archivage, aucune action requise.
+test	en	P1	whatsapp_business	Urgent: please submit the signed PDF agreement before 4 pm today or the reservation expires.
+test	en	P2	gmail	I attached the updated schedule PDF, could you confirm your preferred slot next week?
+test	en	P3	whatsapp_business	Thanks for your visit today, your receipt PDF is attached for your records only.
+test	ar	P1	whatsapp_business	عاجل: آخر موعد اليوم الساعة الخامسة، يرجى إرسال الاستمارة المرفقة فورا وتأكيد الاستلام.
+test	dar	P1	whatsapp_business	3afak urgent, sifet l'attestation PDF qbel 16h lyoum bach ma ytla3ch retard.
+test	dar	P2	telegram	Salam, wach tqder tqra le document PDF li f piece jointe o nhedro 3lih simana jaya?
+test	dar	P3	whatsapp_business	Merci khoya kolchi khdam mzyan, had l'message ghir lil ma3lomat.

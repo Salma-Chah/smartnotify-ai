@@ -1,0 +1,10 @@
+@echo off
+setlocal
+cd /d "%~dp0"
+if not exist "backend\.venv\Scripts\python.exe" (
+    echo Lance d'abord INSTALLER_WINDOWS.cmd
+    exit /b 1
+)
+chcp 65001 >nul
+"backend\.venv\Scripts\python.exe" -X utf8 "backend\scripts\remind_gmail.py" %*
+exit /b %ERRORLEVEL%

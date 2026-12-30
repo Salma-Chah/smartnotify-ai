@@ -1,0 +1,22 @@
+name: whisper-unit-tests
+on:
+  push:
+    paths:
+      - 'backend/**'
+      - '.github/workflows/whisper-unit-tests.yml'
+  pull_request:
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install
+        run: python -m pip install -r requirements-dev.txt
+      - name: Tests
+        run: python -m pytest -q tests

@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="fr">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Rappels SmartNotify sans PC</title>
+<style>
+  :root { font: 16px/1.55 system-ui, sans-serif; background: #f3f7f6; color: #192533; }
+  body { max-width: 700px; padding: 32px 18px; margin: auto; }
+  section { background: white; border: 1px solid #cbd9d5; border-radius: 12px; padding: 18px; margin: 12px 0; }
+  h1, h2 { margin: 0 0 8px; }
+  button, a { padding: 7px 12px; display: inline-block; font: inherit; border: 1px solid #a3b9b0; border-radius: 7px; color: #185841; background: #eaf2ef; }
+  textarea { margin: 9px 0; width: 100%; min-height: 85px; box-sizing: border-box; }
+</style>
+<h1>Rappels SmartNotify sans PC</h1>
+<p>{{COUNT}} rappels existants à transférer.</p>
+<section>
+  <h2>Ouvrir Apps Script</h2>
+  <p>Sélectionne le même compte Google que celui associé à SmartNotify.</p>
+  <a href="https://script.google.com/create" target="_blank" rel="noopener noreferrer">Créer le projet dans Google</a>
+</section>
+<section>
+  <h2>Copier les deux fichiers</h2>
+  <p>Remplace le contenu de <strong>Code.gs</strong> par le code ci-dessous.</p>
+  <button type="button" data-copy="code">Copier Code.gs</button>
+  <textarea id="code" readonly aria-label="Code.gs" hidden>{{CODE}}</textarea>
+  <p>Dans <strong>Paramètres du projet</strong>, affiche le fichier manifeste <strong>appsscript.json</strong>. Remplace son contenu par celui-ci.</p>
+  <button type="button" data-copy="manifest">Copier appsscript.json</button>
+  <textarea id="manifest" readonly aria-label="appsscript.json" hidden>{{MANIFEST}}</textarea>
+  <p id="status" role="status"></p>
+</section>
+<section>
+  <h2>Activer les rappels</h2>
+  <p>Enregistre le projet. Sélectionne <strong>installerRappelsSmartNotify</strong>, puis clique sur <strong>Exécuter</strong>. Google te demandera de confirmer les autorisations Gmail. Tu recevras un mail de confirmation dans ta boîte.</p>
+  <p>Quand la confirmation arrive, SmartNotify peut mettre en pause l’envoi des doublons depuis le PC.</p>
+</section>
+<script>
+  document.querySelectorAll('button[data-copy]').forEach(button => {
+    button.addEventListener('click', async () => {
+      const field = document.getElementById(button.dataset.copy);
+      try {
+        await navigator.clipboard.writeText(field.value);
+        document.getElementById('status').textContent = 'Fichier copié.';
+      } catch {
+        field.hidden = false;
+        field.select();
+        document.getElementById('status').textContent = 'Appuie sur Ctrl+C pour copier le texte sélectionné.';
+      }
+    });
+  });
+</script>
+</html>

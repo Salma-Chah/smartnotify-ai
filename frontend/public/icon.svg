@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" role="img" aria-label="SmartNotify AI">
+  <rect width="128" height="128" rx="28" fill="#185841"/>
+  <path d="M64 26c-17 0-30 13-30 30v17l-8 11c-1 2 0 4 2 4h72c2 0 3-2 2-4l-8-11V56c0-17-13-30-30-30z" fill="#ffffff"/>
+  <circle cx="64" cy="99" r="9" fill="#a7e3cb"/>
+  <circle cx="94" cy="34" r="12" fill="#e67e22"/>
+</svg>

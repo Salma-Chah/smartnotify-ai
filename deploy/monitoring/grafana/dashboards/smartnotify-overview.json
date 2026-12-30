@@ -1,0 +1,119 @@
+{
+  "uid": "smartnotify-overview",
+  "title": "SmartNotify AI — Services & Qualité ML",
+  "tags": ["smartnotify", "mlops", "fastapi", "prometheus"],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "15s",
+  "panels": [
+    {
+      "id": 1,
+      "type": "stat",
+      "title": "Prédictions ML servies (Total)",
+      "gridPos": { "h": 6, "w": 6, "x": 0, "y": 0 },
+      "datasource": { "type": "prometheus", "uid": "smartnotify-prometheus" },
+      "targets": [
+        {
+          "expr": "sum(smartnotify_ml_predictions_total)",
+          "legendFormat": "Prédictions"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "type": "gauge",
+      "title": "Accuracy (Vérité terrain SQLite)",
+      "gridPos": { "h": 6, "w": 6, "x": 6, "y": 0 },
+      "datasource": { "type": "prometheus", "uid": "smartnotify-prometheus" },
+      "fieldConfig": {
+        "defaults": { "min": 0, "max": 1, "unit": "percentunit" }
+      },
+      "targets": [
+        {
+          "expr": "smartnotify_ml_labeled_accuracy",
+          "legendFormat": "Accuracy"
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "Mémoire RSS API (Mo)",
+      "gridPos": { "h": 6, "w": 6, "x": 12, "y": 0 },
+      "datasource": { "type": "prometheus", "uid": "smartnotify-prometheus" },
+      "fieldConfig": { "defaults": { "unit": "decmbytes" } },
+      "targets": [
+        {
+          "expr": "smartnotify_process_rss_mb",
+          "legendFormat": "RSS Mo"
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "type": "stat",
+      "title": "Prédictions journalisées (SQLite)",
+      "gridPos": { "h": 6, "w": 6, "x": 18, "y": 0 },
+      "datasource": { "type": "prometheus", "uid": "smartnotify-prometheus" },
+      "targets": [
+        {
+          "expr": "smartnotify_ml_logged_predictions_total",
+          "legendFormat": "SQLite logs"
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "Débit HTTP par route (req/s)",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 6 },
+      "datasource": { "type": "prometheus", "uid": "smartnotify-prometheus" },
+      "targets": [
+        {
+          "expr": "sum by (path, status) (rate(smartnotify_http_requests_total[1m]))",
+          "legendFormat": "{{path}} [{{status}}]"
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "type": "timeseries",
+      "title": "Répartition des priorités prédites (P1 / P2 / P3 / review)",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 6 },
+      "datasource": { "type": "prometheus", "uid": "smartnotify-prometheus" },
+      "targets": [
+        {
+          "expr": "sum by (priority) (smartnotify_ml_predictions_total)",
+          "legendFormat": "{{priority}}"
+        }
+      ]
+    },
+    {
+      "id": 7,
+      "type": "timeseries",
+      "title": "Latence prédiction ML (p95, secondes)",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 14 },
+      "datasource": { "type": "prometheus", "uid": "smartnotify-prometheus" },
+      "targets": [
+        {
+          "expr": "histogram_quantile(0.95, sum by (le) (rate(smartnotify_ml_prediction_latency_seconds_bucket[5m])))",
+          "legendFormat": "p95"
+        }
+      ]
+    },
+    {
+      "id": 8,
+      "type": "timeseries",
+      "title": "File de jobs asynchrone par état",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 14 },
+      "datasource": { "type": "prometheus", "uid": "smartnotify-prometheus" },
+      "targets": [
+        {
+          "expr": "smartnotify_queue_jobs",
+          "legendFormat": "{{state}}"
+        }
+      ]
+    }
+  ]
+}

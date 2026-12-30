@@ -1,0 +1,80 @@
+# Python / caches / virtualenvs
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.tox/
+.coverage
+coverage/
+htmlcov/
+.venv/
+venv/
+backend/.venv/
+
+# Node / frontend builds
+node_modules/
+dist/
+build/
+.vite/
+.next/
+
+# Environment & secrets
+.env
+.env.*
+!.env.example
+!backend/.env.example
+*client_secret*.json
+*credentials*.json
+*oauth*.json
+*token*.json
+gmail-*.json
+*.key
+*.pem
+*.p12
+*.pfx
+*.dpapi
+*.secret
+
+# Databases, backups, logs, private local workspace
+.local/
+*.sqlite
+*.sqlite-*
+*.sqlite3
+*.sqlite3-*
+*.db
+*.db-*
+*.bak
+backups/
+*.log
+logs/
+
+# Models, uploads, audio files
+models_cache/
+uploads/
+*.mp3
+*.m4a
+*.ogg
+*.opus
+*.wav
+*.webm
+*.flac
+*.aac
+
+# Generated local status
+docs/LOCAL_RUN_STATUS.md
+
+# MLOps local storage & generated artifacts
+.dvc_storage/
+.dvc/tmp/
+.dvc/cache/
+mlruns/
+mlartifacts/
+mlops/artifacts/
+mlops/feast/data/
+infra/terraform/.terraform/
+*.tfstate
+*.tfstate.backup
+

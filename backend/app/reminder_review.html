@@ -1,0 +1,297 @@
+<!doctype html>
+<html lang="fr">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Rappels Gmail · SmartNotify AI</title>
+<style>
+  :root { color-scheme: light; font: 16px/1.55 system-ui, sans-serif; color: #192533; background: #f3f7f6; }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body { max-width: 960px; margin: auto; padding: 24px clamp(16px, 4vw, 36px) 48px; }
+  header, .bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+  header { border-bottom: 1px solid #cbd9d5; padding-bottom: 12px; }
+  header strong, a { color: #185841; }
+  h1 { font-size: clamp(1.65rem, 4vw, 2.4rem); margin: 18px 0 6px; }
+  h2 { font-size: 1.15rem; margin: 7px 0; overflow-wrap: anywhere; }
+  p { margin: 6px 0 10px; }
+  #login, article { background: white; border: 1px solid #cbd9d5; border-radius: 10px; padding: 17px; }
+  #login { max-width: 390px; }
+  article[data-state=due] { border-left: 5px solid #ad5b1b; }
+  article[data-state=review] { border-left: 5px solid #55746a; }
+  #items { display: grid; gap: 12px; margin: 16px 0; }
+  .metadata { color: #52665e; }
+  label { display: block; font-weight: 650; margin: 7px 0 4px; }
+  input, button { font: inherit; border-radius: 7px; padding: 7px 11px; }
+  input { width: 100%; max-width: 320px; border: 1px solid #83968d; }
+  button { cursor: pointer; color: #214c3d; background: #eaf2ef; border: 1px solid #9bb6aa; }
+  button.primary { color: white; background: #185841; border-color: #185841; }
+  button:disabled { opacity: .55; cursor: default; }
+  button:focus-visible, input:focus-visible, a:focus-visible, summary:focus-visible { outline: 3px solid #34826b; outline-offset: 3px; }
+  #login button, article form, .actions { margin-top: 10px; }
+  .actions { justify-content: flex-start; }
+  #status { min-height: 1.6em; color: #355449; }
+  details { margin: 10px 0; }
+  details p { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 220px; overflow: auto; }
+</style>
+<header><strong>SmartNotify AI</strong><div class="bar"><a href="/brouillons">Brouillons Gmail</a><button id="logout" type="button" hidden>Se déconnecter</button></div></header>
+<main>
+  <h1>Rappels Gmail</h1>
+  <p id="status" role="status" aria-live="polite"></p>
+  <form id="login">
+    <label for="username">Compte SmartNotify</label>
+    <input id="username" name="username" autocomplete="username" value="smartnotify" required>
+    <label for="password">Mot de passe SmartNotify</label>
+    <input id="password" name="password" type="password" autocomplete="current-password" required>
+    <button class="primary">Se connecter</button>
+  </form>
+  <section id="workspace" aria-label="Rappels détectés" hidden>
+    <div class="bar"><span class="metadata">Heures affichées dans le fuseau de Casablanca</span><div class="bar"><button id="refresh" type="button">Actualiser</button><button id="notifications" type="button">Activer les notifications</button></div></div>
+    <div class="bar"><span id="mobile-status" class="metadata"></span><button id="mobile-toggle" type="button" hidden></button></div>
+    <div class="bar"><span id="authority-status" class="metadata"></span></div>
+    <div id="items"></div>
+    <div id="pages" class="bar" hidden><button id="previous" type="button">Précédents</button><button id="next" type="button">Suivants</button></div>
+  </section>
+</main>
+<script>
+  const byId = id => document.getElementById(id);
+  const zone = 'Africa/Casablanca';
+  const stateNames = { review: 'À vérifier', scheduled: 'Programmé', due: 'Rappel à traiter', dismissed: 'Traité', cancelled: 'Annulé' };
+  const kinds = { meeting: 'Réunion', deadline: 'Date limite' };
+  const dateTime = new Intl.DateTimeFormat('fr-FR', { timeZone: zone, dateStyle: 'medium', timeStyle: 'short' });
+  const day = new Intl.DateTimeFormat('fr-FR', { timeZone: zone, dateStyle: 'medium' });
+  const localParts = new Intl.DateTimeFormat('en-GB', { timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+  const limit = 20;
+  let token = null;
+  let offset = 0;
+  let editing = null;
+  let snapshot = '';
+  let loading = false;
+  let mobileEnabled = false;
+  const notified = new Set();
+
+  function announce(message) { byId('status').textContent = message; }
+
+  async function api(path, method = 'GET', body) {
+    const headers = token ? { Authorization: `Bearer ${token}` } : {};
+    if (body) headers['Content-Type'] = 'application/json';
+    const response = await fetch(`/api/v1${path}`, { method, headers, body: body && JSON.stringify(body) });
+    if (!response.ok) {
+      if (response.status === 401 && token) logOut();
+      const error = await response.json().catch(() => ({}));
+      throw new Error(typeof error.detail === 'string' ? error.detail : 'Cette action a échoué.');
+    }
+    return response.status === 204 ? null : response.json();
+  }
+
+  function logOut() {
+    token = editing = null;
+    offset = 0;
+    snapshot = '';
+    byId('mobile-status').textContent = '';
+    byId('authority-status').textContent = '';
+    byId('mobile-toggle').hidden = true;
+    notified.clear();
+    byId('items').replaceChildren();
+    byId('workspace').hidden = byId('logout').hidden = true;
+    byId('login').hidden = false;
+  }
+
+  function element(type, text) {
+    const node = document.createElement(type);
+    if (text !== undefined) node.textContent = text;
+    return node;
+  }
+
+  function button(label, run) {
+    const control = element('button', label);
+    control.type = 'button';
+    control.addEventListener('click', run);
+    return control;
+  }
+
+  function inputTime(value) {
+    const p = Object.fromEntries(localParts.formatToParts(new Date(value)).map(({ type, value }) => [type, value]));
+    return `${p.year}-${p.month}-${p.day}T${p.hour}:${p.minute}`;
+  }
+
+  async function modify(path, method, payload, message) {
+    try {
+      await api(path, method, payload);
+      editing = null;
+      announce(message);
+      await load(true);
+    } catch (error) { announce(error.message); }
+  }
+
+  function showMobile(enabled) {
+    mobileEnabled = enabled;
+    byId('mobile-status').textContent = enabled ? 'Rappels sur téléphone via Gmail activés' : 'Rappels sur téléphone via Gmail en pause';
+    byId('mobile-toggle').textContent = enabled ? 'Mettre en pause' : 'Activer sur téléphone';
+    byId('mobile-toggle').hidden = false;
+  }
+
+  function showAuthority(info) {
+    const labels = {
+      local: 'Autorité active : PC local',
+      handover_to_cloud: 'Bascule vers le cloud en cours (envoi local suspendu)',
+      cloud: info.sync_channel_ready
+        ? 'Autorité active : Cloud Apps Script (synchronisation authentifiée)'
+        : 'Autorité active : Cloud Apps Script (éditions locales verrouillées sans canal vérifié)',
+      handover_to_local: 'Retour vers le PC local en cours (en attente de pause cloud)',
+      suspended: 'Livraison suspendue (résultat incertain à vérifier)',
+    };
+    const pending = info.pending_outbox ? ` · ${info.pending_outbox} mise(s) à jour en attente d’ACK` : '';
+    byId('authority-status').textContent = `${labels[info.authority] || info.authority}${pending}`;
+  }
+
+  function card(item) {
+    const box = element('article');
+    box.dataset.state = item.state;
+    const metadata = element('p', `${kinds[item.kind]} · ${stateNames[item.state]} · v${item.version || 1}`);
+    metadata.className = 'metadata';
+    box.append(metadata, element('h2', item.title));
+    if (item.due_at) {
+      const when = (item.date_only ? day : dateTime).format(new Date(item.due_at));
+      box.append(element('p', `${kinds[item.kind]} · ${when}`));
+    }
+    if (item.fire_at && item.state === 'scheduled') box.append(element('p', `Rappel · ${dateTime.format(new Date(item.fire_at))}`));
+    const mobileLabels = { sending: 'Envoi via Gmail en cours', sent: 'Rappel envoyé via Gmail', failed: 'Gmail a refusé le rappel', unknown: 'Envoi Gmail à vérifier (aucun renvoi automatique)' };
+    if (item.mobile_state) box.append(element('p', mobileLabels[item.mobile_state]));
+    const syncLabels = {
+      pending_sync: 'Synchronisation cloud en attente d’ACK (non effective côté cloud)',
+      synced: `Synchronisé côté cloud (v${item.synced_version || item.version})`,
+      sync_unknown: 'Résultat de synchronisation cloud incertain (reprise idempotente)',
+      sync_failed: 'Échec de synchronisation cloud',
+      blocked_cloud_active: 'Modification locale bloquée tant que le cloud est actif sans canal vérifié',
+    };
+    if (item.sync_state && syncLabels[item.sync_state]) box.append(element('p', syncLabels[item.sync_state]));
+    if (item.cloud_state) box.append(element('p', `État cloud : ${item.cloud_state}`));
+    if (item.note) box.append(element('p', item.note));
+
+    const original = element('details');
+    original.append(element('summary', 'Lire le mail d’origine'));
+    original.addEventListener('toggle', async () => {
+      if (!original.open || original.querySelector('p')) return;
+      const preview = element('p', 'Chargement…');
+      original.append(preview);
+      try { preview.textContent = (await api(`/messages/${item.message_id}`)).content || 'Contenu indisponible.'; }
+      catch (error) { preview.textContent = error.message; }
+    });
+    box.append(original);
+
+    const route = `/gmail-reminders/${item.id}`;
+    if (item.state !== 'cancelled') {
+      const actions = element('div');
+      actions.className = 'bar actions';
+      actions.append(button(item.state === 'review' ? 'Confirmer la date' : 'Modifier la date', () => {
+        if (editing) return;
+        editing = item.id;
+        const form = element('form');
+        const dateField = element('input');
+        dateField.type = 'datetime-local';
+        dateField.id = `date-${item.id}`;
+        dateField.required = true;
+        if (item.due_at && !item.date_only) dateField.value = inputTime(item.due_at);
+        const label = element('label', 'Date et heure à Casablanca');
+        label.htmlFor = dateField.id;
+        const save = element('button', 'Programmer le rappel');
+        save.className = 'primary';
+        form.append(label, dateField);
+        const controls = element('div');
+        controls.className = 'bar actions';
+        controls.append(save, button('Fermer', () => { editing = null; form.remove(); }));
+        form.append(controls);
+        box.append(form);
+        dateField.focus();
+        form.addEventListener('submit', async event => {
+          event.preventDefault();
+          save.disabled = true;
+          try { await modify(route, 'PATCH', { local_due_at: dateField.value, expected_version: item.version || 1 }, 'Rappel programmé.'); }
+          finally { save.disabled = false; }
+        });
+      }));
+      if (item.state === 'due') actions.append(button('Marquer comme traité', () => modify(`${route}/dismiss`, 'POST', null, 'Rappel marqué comme traité.')));
+      actions.append(button('Annuler le rappel', () => modify(`${route}/cancel`, 'POST', null, 'Rappel annulé.')));
+      box.append(actions);
+    }
+    return box;
+  }
+
+  function notifyDue(items) {
+    if (!('Notification' in window) || Notification.permission !== 'granted') return;
+    for (const item of items) {
+      const key = `${item.id}:${item.fire_at}`;
+      if (item.state !== 'due' || notified.has(key)) continue;
+      notified.add(key);
+      try {
+        const notice = new Notification('Rappel Gmail · SmartNotify', { body: `${kinds[item.kind]} à vérifier dans SmartNotify.`, tag: key });
+        notice.addEventListener('show', () => announce(`Notification affichée pour « ${item.title} ».`));
+        notice.addEventListener('error', () => announce('Le navigateur n’a pas affiché la notification. Le rappel est visible dans la liste.'));
+      } catch { announce('Le navigateur n’a pas affiché la notification. Le rappel est visible dans la liste.'); }
+    }
+  }
+
+  async function load(force = false) {
+    if (!token || loading || (editing && !force)) return;
+    loading = true;
+    try {
+      const page = await api(`/gmail-reminders?limit=${limit}&offset=${offset}`);
+      if (!token) return;
+      const fresh = JSON.stringify(page.items);
+      if (force || fresh !== snapshot) {
+        snapshot = fresh;
+        const nodes = page.items.map(card);
+        byId('items').replaceChildren(...(nodes.length ? nodes : [element('p', 'Aucun rappel Gmail pour le moment.')]));
+      }
+      byId('pages').hidden = page.total <= limit;
+      byId('previous').disabled = offset === 0;
+      byId('next').disabled = offset + limit >= page.total;
+      notifyDue(page.items);
+    } catch (error) { announce(error.message); }
+    finally { loading = false; }
+  }
+
+  byId('login').addEventListener('submit', async event => {
+    event.preventDefault();
+    const control = event.currentTarget.querySelector('button');
+    control.disabled = true;
+    try {
+      const session = await api('/auth/login', 'POST', { username: byId('username').value.trim(), password: byId('password').value });
+      token = session.access_token;
+      byId('login').hidden = true;
+      byId('workspace').hidden = byId('logout').hidden = false;
+      byId('notifications').hidden = !('Notification' in window) || Notification.permission === 'granted';
+      announce('');
+      await load(true);
+      showMobile((await api('/gmail-reminders/mobile')).enabled);
+      showAuthority(await api('/gmail-reminders/authority'));
+    } catch (error) { announce(error.message); }
+    finally { byId('password').value = ''; control.disabled = false; }
+  });
+
+  byId('logout').addEventListener('click', async () => {
+    try { await api('/auth/logout', 'POST'); }
+    catch (error) { announce(error.message); }
+    finally { logOut(); }
+  });
+  byId('notifications').addEventListener('click', async () => {
+    try {
+      const consent = await Notification.requestPermission();
+      byId('notifications').hidden = consent === 'granted';
+      announce(consent === 'granted' ? 'Notifications activées pour cette page.' : 'Les rappels restent visibles dans cette page.');
+      await load();
+    } catch { announce('Les rappels restent visibles dans cette page.'); }
+  });
+  byId('refresh').addEventListener('click', () => load());
+  byId('mobile-toggle').addEventListener('click', async event => {
+    const control = event.currentTarget;
+    control.disabled = true;
+    try { showMobile((await api('/gmail-reminders/mobile', 'PATCH', { enabled: !mobileEnabled })).enabled); }
+    catch (error) { announce(error.message); }
+    finally { control.disabled = false; }
+  });
+  byId('previous').addEventListener('click', () => { if (!editing && !loading) { offset = Math.max(0, offset - limit); load(true); } });
+  byId('next').addEventListener('click', () => { if (!editing && !loading) { offset += limit; load(true); } });
+  window.setInterval(() => load(), 15000);
+</script>
+</html>

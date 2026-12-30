@@ -1,0 +1,9 @@
+seed: 42
+val_size: 0.2
+test_size: 0.2
+logreg_c: 2.0
+max_iter: 1000
+min_val_p1_recall: 0.85
+experiment_name: smartnotify-priority-classification
+registered_model_name: smartnotify-priority-classifier
+drift_psi_threshold: 0.20

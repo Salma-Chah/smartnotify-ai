@@ -1,0 +1,309 @@
+<!doctype html>
+<html lang="fr">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Brouillons Gmail · SmartNotify AI</title>
+<style>
+  :root { color-scheme: light; font: 16px/1.55 system-ui, sans-serif; color: #192533; background: #f3f7f6; }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body { max-width: 1080px; margin: auto; padding: 24px clamp(16px, 4vw, 36px) 48px; }
+  header, .bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+  header { border-bottom: 1px solid #cbd9d5; padding-bottom: 10px; }
+  header p { margin: 0; color: #386252; font-weight: 700; }
+  h1 { font-size: clamp(1.65rem, 4vw, 2.4rem); margin: 12px 0 6px; }
+  h2 { font-size: 1.35rem; overflow-wrap: anywhere; }
+  main { margin-top: 24px; }
+  #login, aside, article { background: white; border: 1px solid #cbd9d5; border-radius: 12px; padding: 20px; }
+  #login { max-width: 390px; }
+  label, input, textarea { display: block; width: 100%; }
+  label { font-weight: 650; margin: 8px 0 4px; }
+  input, textarea, button { font: inherit; }
+  input, textarea { border: 1px solid #83968d; border-radius: 7px; padding: 9px 11px; color: inherit; }
+  textarea { min-height: 190px; resize: vertical; }
+  button { background: #eaf2ef; color: #214c3d; border: 1px solid #9bb6aa; border-radius: 7px; padding: 7px 12px; cursor: pointer; }
+  button.primary { color: white; background: #185841; border-color: #185841; }
+  button:disabled { opacity: .55; cursor: default; }
+  button:focus-visible, input:focus-visible, textarea:focus-visible, summary:focus-visible { outline: 3px solid #34826b; outline-offset: 3px; }
+  #login button, .actions { margin-top: 14px; }
+  #workspace { display: grid; grid-template-columns: minmax(220px, 1fr) minmax(0, 2fr); align-items: start; gap: 16px; }
+  #items { display: grid; gap: 6px; margin: 12px 0; }
+  #items button { text-align: left; overflow-wrap: anywhere; background: white; }
+  #items button[aria-pressed=true] { background: #eaf2ef; border-color: #185841; }
+  #items small { display: block; color: #48675b; }
+  #status { min-height: 1.6em; color: #355449; }
+  #original { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 230px; overflow: auto; }
+  details { margin: 16px 0 6px; }
+  summary { cursor: pointer; }
+  #delivery { margin-top: 20px; border-top: 1px solid #cbd9d5; padding-top: 10px; }
+  #delivery-info { white-space: pre-line; overflow-wrap: anywhere; }
+  @media (max-width: 690px) { #workspace { grid-template-columns: 1fr; } }
+</style>
+<header><p>SmartNotify AI</p><div class="bar"><a href="/rappels">Rappels Gmail</a><button id="logout" type="button" hidden>Se déconnecter</button></div></header>
+<main>
+  <h1>Brouillons Gmail</h1>
+  <p id="status" role="status" aria-live="polite"></p>
+  <form id="login">
+    <label for="username">Compte SmartNotify</label>
+    <input id="username" name="username" autocomplete="username" value="smartnotify" required>
+    <label for="password">Mot de passe SmartNotify</label>
+    <input id="password" name="password" type="password" autocomplete="current-password" required>
+    <button class="primary">Se connecter</button>
+  </form>
+  <section id="workspace" aria-label="Relecture des brouillons" hidden>
+    <aside aria-label="Liste des brouillons">
+      <div class="bar"><strong>Brouillons</strong><button id="refresh" type="button">Actualiser</button></div>
+      <div id="items"></div>
+      <div class="bar" id="pagination" hidden>
+        <button id="previous" type="button">Précédents</button>
+        <button id="next" type="button">Suivants</button>
+      </div>
+    </aside>
+    <article id="review" hidden>
+      <h2 id="subject"></h2>
+      <div id="draft-state"></div>
+      <details><summary>Mail d’origine</summary><p id="original"></p></details>
+      <label for="body">Réponse proposée</label>
+      <textarea id="body" maxlength="20000" rows="7"></textarea>
+      <div class="bar actions">
+        <button id="save" type="button">Enregistrer les modifications</button>
+        <button id="approve" class="primary" type="button">Valider le brouillon</button>
+        <button id="reopen" type="button" hidden>Modifier le brouillon validé</button>
+      </div>
+      <section id="delivery" aria-label="Envoi Gmail" hidden>
+        <p id="delivery-info" role="status"></p>
+        <button id="enable-send" type="button" hidden>Autoriser l’envoi Gmail</button>
+        <button id="gmail-send" class="primary" type="button" hidden>Envoyer via Gmail</button>
+        <button id="check-send" type="button" hidden>Vérifier le statut</button>
+      </section>
+    </article>
+  </section>
+</main>
+<script>
+  const byId = id => document.getElementById(id);
+  const labels = { generated: 'À relire', edited: 'Modifié', saved: 'Enregistré', approved: 'Validé', cancelled: 'Annulé' };
+  const pageSize = 20;
+  const requestedDraft = new URLSearchParams(window.location.search).get('draft') || '';
+  let token = null;
+  let selected = null;
+  let offset = 0;
+  let reviewing = false;
+  let delivery = null;
+
+  const announce = msg => { byId('status').textContent = msg; };
+  const dirty = () => selected && byId('body').value !== selected.body;
+
+  async function api(path, method = 'GET', body) {
+    const headers = token ? { Authorization: `Bearer ${token}` } : {};
+    if (body) headers['Content-Type'] = 'application/json';
+    const response = await fetch(`/api/v1${path}`, { method, headers, body: body && JSON.stringify(body) });
+    if (!response.ok) {
+      const failure = await response.json().catch(() => ({}));
+      throw new Error(typeof failure.detail === 'string' ? failure.detail : 'Cette action a échoué.');
+    }
+    return response.status === 204 ? null : response.json();
+  }
+
+  function loggedOut() {
+    selected = token = delivery = null;
+    offset = 0;
+    byId('items').replaceChildren();
+    byId('body').value = '';
+    byId('original').textContent = '';
+    byId('subject').textContent = '';
+    byId('workspace').hidden = byId('review').hidden = byId('logout').hidden = true;
+    byId('login').hidden = false;
+  }
+
+  function editingState() {
+    const closed = ['approved', 'cancelled'].includes(selected.state);
+    byId('draft-state').textContent = labels[selected.state];
+    byId('body').readOnly = closed || reviewing;
+    byId('save').disabled = closed || !dirty() || !byId('body').value.trim() || reviewing;
+    byId('approve').disabled = closed || dirty() || reviewing;
+    showDelivery();
+  }
+
+  function showDelivery() {
+    byId('delivery').hidden = selected?.state !== 'approved';
+    const state = delivery?.state;
+    byId('reopen').hidden = selected?.state !== 'approved' || ['sending', 'sent', 'unknown'].includes(state);
+    byId('reopen').disabled = reviewing;
+    const messages = {
+      authorization_required: 'Autorise l’envoi pour ce compte Gmail.',
+      ready: `Destinataire · ${delivery?.recipient}\nCompte Gmail · ${delivery?.sender}`,
+      sending: 'Gmail traite l’envoi.',
+      sent: `Envoyé via Gmail à ${delivery?.recipient}.`,
+      failed: `Gmail a refusé l’envoi à ${delivery?.recipient}. Tu peux réessayer.`,
+      unknown: 'Envoi à vérifier dans le dossier Envoyés de Gmail.',
+      unavailable: 'Impossible de vérifier l’envoi Gmail pour le moment.',
+    };
+    byId('delivery-info').textContent = messages[state] || 'Vérification de l’envoi Gmail…';
+    byId('enable-send').hidden = state !== 'authorization_required';
+    byId('gmail-send').hidden = ['sending', 'unknown', 'sent'].includes(state);
+    byId('check-send').hidden = !['sending', 'unknown', 'unavailable'].includes(state);
+    for (const id of ['enable-send', 'check-send']) byId(id).disabled = reviewing;
+    byId('gmail-send').disabled = reviewing || !['ready', 'failed'].includes(state);
+  }
+
+  async function loadDelivery() {
+    delivery = null;
+    showDelivery();
+    if (selected?.state !== 'approved') return;
+    try { delivery = await api(`/drafts/${selected.id}/send`); }
+    catch (error) { delivery = { state: 'unavailable' }; announce(error.message); }
+    showDelivery();
+  }
+
+  async function selectDraft(id) {
+    if (reviewing) return;
+    if (dirty() && !window.confirm('Abandonner les modifications en cours ?')) return;
+    reviewing = true;
+    if (selected) editingState();
+    try {
+      const draft = await api(`/drafts/${id}`);
+      const mail = await api(`/messages/${draft.message_id}`);
+      selected = draft;
+      byId('subject').textContent = mail.subject || '(Sans objet)';
+      byId('original').textContent = mail.content || 'Contenu indisponible.';
+      byId('body').value = draft.body;
+      byId('review').hidden = false;
+      byId('items').querySelectorAll('button').forEach(button => {
+        button.setAttribute('aria-pressed', String(button.dataset.id === id));
+      });
+      announce('');
+      await loadDelivery();
+    } catch (error) { announce(error.message); }
+    finally { reviewing = false; if (selected) editingState(); }
+  }
+
+  async function loadList() {
+    const page = await api(`/drafts?limit=${pageSize}&offset=${offset}`);
+    const list = byId('items');
+    list.replaceChildren();
+    byId('pagination').hidden = page.total <= pageSize;
+    byId('previous').disabled = offset === 0;
+    byId('next').disabled = offset + pageSize >= page.total;
+    if (!page.items.length) list.textContent = 'Aucun brouillon disponible.';
+    for (const draft of page.items) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.dataset.id = draft.id;
+      button.setAttribute('aria-pressed', String(draft.id === selected?.id));
+      button.append(document.createTextNode(draft.subject || '(Sans objet)'));
+      const state = document.createElement('small');
+      state.textContent = labels[draft.state];
+      button.append(state);
+      button.addEventListener('click', () => selectDraft(draft.id));
+      list.append(button);
+    }
+  }
+
+  byId('login').addEventListener('submit', async event => {
+    event.preventDefault();
+    const button = event.currentTarget.querySelector('button');
+    button.disabled = true;
+    try {
+      const session = await api('/auth/login', 'POST', {
+        username: byId('username').value.trim(), password: byId('password').value,
+      });
+      token = session.access_token;
+      byId('login').hidden = true;
+      byId('workspace').hidden = byId('logout').hidden = false;
+      announce('');
+      await loadList();
+      if (/^[0-9a-f]{32}$/.test(requestedDraft)) await selectDraft(requestedDraft);
+    } catch (error) { announce(error.message); }
+    finally { byId('password').value = ''; button.disabled = false; }
+  });
+
+  byId('logout').addEventListener('click', async () => {
+    if (dirty() && !window.confirm('Abandonner les modifications en cours ?')) return;
+    if (reviewing) return;
+    try { await api('/auth/logout', 'POST'); }
+    catch (error) { loggedOut(); announce(error.message); return; }
+    loggedOut();
+    announce('Session fermée.');
+  });
+  byId('refresh').addEventListener('click', () => loadList().catch(error => announce(error.message)));
+  byId('previous').addEventListener('click', () => { offset = Math.max(0, offset - pageSize); loadList().catch(error => announce(error.message)); });
+  byId('next').addEventListener('click', () => { offset += pageSize; loadList().catch(error => announce(error.message)); });
+  byId('body').addEventListener('input', editingState);
+
+  async function updateDraft(approve) {
+    if (reviewing) return;
+    const version = selected.version;
+    reviewing = true;
+    editingState();
+    try {
+      selected = await (approve
+        ? api(`/drafts/${selected.id}/approve`, 'POST', { version })
+        : api(`/drafts/${selected.id}`, 'PATCH', { version, state: 'saved', body: byId('body').value }));
+      byId('body').value = selected.body;
+      announce(approve ? 'Brouillon validé dans SmartNotify.' : 'Modifications enregistrées.');
+      await loadDelivery();
+      await loadList();
+    } catch (error) { announce(error.message); }
+    finally { reviewing = false; editingState(); }
+  }
+
+  byId('save').addEventListener('click', () => updateDraft(false));
+  byId('approve').addEventListener('click', () => updateDraft(true));
+
+  byId('reopen').addEventListener('click', async () => {
+    if (reviewing) return;
+    reviewing = true;
+    editingState();
+    try {
+      selected = await api(`/drafts/${selected.id}/reopen`, 'POST', { version: selected.version });
+      byId('body').value = selected.body;
+      await loadDelivery();
+      await loadList();
+      announce('Brouillon rouvert. Valide la nouvelle version après tes modifications.');
+    } catch (error) { announce(error.message); }
+    finally {
+      reviewing = false;
+      editingState();
+      if (selected.state === 'saved') byId('body').focus();
+    }
+  });
+
+  byId('enable-send').addEventListener('click', async () => {
+    if (reviewing) return;
+    reviewing = true;
+    showDelivery();
+    announce('Autorise l’envoi dans la fenêtre Google, puis reviens ici.');
+    try {
+      await api(`/drafts/${selected.id}/authorize-send`, 'POST');
+      announce('Autorisation Google enregistrée.');
+      await loadDelivery();
+    } catch (error) { announce(error.message); }
+    finally { reviewing = false; showDelivery(); }
+  });
+
+  byId('check-send').addEventListener('click', async () => {
+    if (reviewing) return;
+    reviewing = true;
+    announce('');
+    try { await loadDelivery(); }
+    finally { reviewing = false; showDelivery(); }
+  });
+
+  byId('gmail-send').addEventListener('click', async () => {
+    if (reviewing || !delivery?.recipient || !['ready', 'failed'].includes(delivery.state)) return;
+    reviewing = true;
+    showDelivery();
+    announce('Envoi en cours…');
+    try {
+      const sender = delivery.sender;
+      delivery = await api(`/drafts/${selected.id}/send`, 'POST', { version: selected.version, recipient: delivery.recipient });
+      delivery.sender ??= sender;
+      announce('');
+      if (delivery.state === 'failed') await loadDelivery();
+    } catch (error) {
+      announce(error.message);
+      await loadDelivery();
+    } finally { reviewing = false; showDelivery(); }
+  });
+</script>
+</html>

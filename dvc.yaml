@@ -1,0 +1,39 @@
+stages:
+  validate_data:
+    cmd: python -X utf8 mlops/data_validation.py --output mlops/artifacts/data_validation.json
+    deps:
+      - backend/app/classification_examples.tsv
+      - mlops/data_validation.py
+    metrics:
+      - mlops/artifacts/data_validation.json:
+          cache: false
+
+  train_and_register:
+    cmd: python -X utf8 mlops/train_and_register.py
+    deps:
+      - backend/app/classification_examples.tsv
+      - mlops/data_validation.py
+      - mlops/train_and_register.py
+    params:
+      - seed
+      - val_size
+      - test_size
+      - logreg_c
+      - max_iter
+      - min_val_p1_recall
+    outs:
+      - mlops/artifacts/candidate_model.joblib
+    metrics:
+      - mlops/artifacts/training_metrics.json:
+          cache: false
+
+  monitor_drift:
+    cmd: python -X utf8 mlops/drift_and_monitoring.py --simulate-drift
+    deps:
+      - backend/app/classification_examples.tsv
+      - mlops/drift_and_monitoring.py
+    params:
+      - drift_psi_threshold
+    metrics:
+      - mlops/artifacts/drift_report.json:
+          cache: false

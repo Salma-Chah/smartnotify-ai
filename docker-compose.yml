@@ -1,0 +1,138 @@
+name: smartnotify-ai
+
+services:
+  api:
+    container_name: smartnotify-api
+    build:
+      context: .
+      dockerfile: Dockerfile.backend
+    environment:
+      SMARTNOTIFY_ENV: ${SMARTNOTIFY_ENV:-production}
+      SMARTNOTIFY_DB_PATH: /data/smartnotify.sqlite3
+      SMARTNOTIFY_DATA_KEYS: ${SMARTNOTIFY_DATA_KEYS:?Set SMARTNOTIFY_DATA_KEYS in runtime env}
+      SMARTNOTIFY_API_KEY: ${SMARTNOTIFY_API_KEY:?Set SMARTNOTIFY_API_KEY in runtime env}
+      SMARTNOTIFY_TRUSTED_PROXY_IPS: ${SMARTNOTIFY_TRUSTED_PROXY_IPS:-172.16.0.0/12,10.0.0.0/8,127.0.0.1}
+      SMARTNOTIFY_WHISPER_MODEL: ${SMARTNOTIFY_WHISPER_MODEL:-tiny}
+      SMARTNOTIFY_CPU_THREADS: ${SMARTNOTIFY_CPU_THREADS:-2}
+    volumes:
+      - smartnotify_data:/data
+    restart: unless-stopped
+    networks:
+      - internal
+
+  worker:
+    container_name: smartnotify-backend-worker
+    build:
+      context: .
+      dockerfile: Dockerfile.backend
+    command: ["python", "-X", "utf8", "scripts/supervisor.py", "--all-users", "--interval", "15"]
+    environment:
+      SMARTNOTIFY_ENV: ${SMARTNOTIFY_ENV:-production}
+      SMARTNOTIFY_DB_PATH: /data/smartnotify.sqlite3
+      SMARTNOTIFY_DATA_KEYS: ${SMARTNOTIFY_DATA_KEYS:?Set SMARTNOTIFY_DATA_KEYS in runtime env}
+      SMARTNOTIFY_API_KEY: ${SMARTNOTIFY_API_KEY:?Set SMARTNOTIFY_API_KEY in runtime env}
+    volumes:
+      - smartnotify_data:/data
+    depends_on:
+      api:
+        condition: service_healthy
+    restart: unless-stopped
+    networks:
+      - internal
+
+  proxy:
+    container_name: smartnotify-frontend
+    build:
+      context: .
+      dockerfile: Dockerfile.frontend
+    ports:
+      - "127.0.0.1:8080:80"
+    depends_on:
+      api:
+        condition: service_healthy
+    restart: unless-stopped
+    networks:
+      - internal
+
+  prometheus:
+    container_name: smartnotify-prometheus
+    image: prom/prometheus:v2.54.1
+    volumes:
+      - ./deploy/monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus_data:/prometheus
+    ports:
+      - "127.0.0.1:9090:9090"
+    depends_on:
+      - api
+    restart: unless-stopped
+    networks:
+      - internal
+
+  grafana:
+    container_name: smartnotify-grafana
+    image: grafana/grafana:11.2.2
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-smartnotify-admin}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+    volumes:
+      - grafana_data:/var/lib/grafana
+      - ./deploy/monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./deploy/monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    ports:
+      - "127.0.0.1:3000:3000"
+    depends_on:
+      - prometheus
+    restart: unless-stopped
+    networks:
+      - internal
+
+  mlflow:
+    container_name: smartnotify-mlflow
+    image: ghcr.io/mlflow/mlflow:v2.17.2
+    command:
+      [
+        "mlflow",
+        "server",
+        "--host",
+        "0.0.0.0",
+        "--port",
+        "5000",
+        "--backend-store-uri",
+        "sqlite:////mlflow/mlflow.db",
+        "--default-artifact-root",
+        "/mlflow/artifacts"
+      ]
+    volumes:
+      - mlflow_data:/mlflow
+    ports:
+      - "127.0.0.1:5000:5000"
+    restart: unless-stopped
+    networks:
+      - internal
+
+  prefect:
+    container_name: smartnotify-prefect
+    image: prefecthq/prefect:3-latest
+    command: ["prefect", "server", "start", "--host", "0.0.0.0", "--port", "4200"]
+    environment:
+      PREFECT_SERVER_API_HOST: "0.0.0.0"
+      PREFECT_SERVER_API_PORT: "4200"
+    volumes:
+      - prefect_data:/root/.prefect
+    ports:
+      - "127.0.0.1:4200:4200"
+    restart: unless-stopped
+    networks:
+      - internal
+
+volumes:
+  smartnotify_data:
+  prometheus_data:
+  grafana_data:
+  mlflow_data:
+  prefect_data:
+
+networks:
+  internal:
+    driver: bridge

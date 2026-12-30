@@ -1,0 +1,71 @@
+name: smartnotify-ci
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install backend dependencies
+        run: python -m pip install -r requirements-dev.txt
+      - name: Ruff lint
+        run: ruff check app migrations scripts tests
+      - name: Pytest suite (incl. migrations & ML deterministic checks)
+        run: python -m pytest -q tests
+
+  cloud-node:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Node Apps Script reminder tests
+        run: node --test cloud/gmail_reminders/Code.test.cjs
+
+  frontend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install frontend dependencies
+        run: npm ci --no-audit --no-fund
+      - name: Typecheck
+        run: npm run typecheck
+      - name: Unit & PWA privacy tests
+        run: npm run test
+      - name: Production build
+        run: npm run build
+
+  mlops:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install backend & MLOps dependencies
+        run: python -m pip install -r backend/requirements-dev.txt pandas pandera prometheus-client mlflow-skinny
+      - name: Validate dataset schema with Pandera
+        run: python -X utf8 mlops/data_validation.py
+      - name: Train/Val/Test + Baseline vs Model + MLflow Registry
+        run: python -X utf8 mlops/train_and_register.py --tracking-uri "sqlite:////tmp/ci_mlflow.db"
+      - name: Drift simulation & delayed ground-truth evaluation
+        run: python -X utf8 mlops/drift_and_monitoring.py --simulate-drift
